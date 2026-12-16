@@ -710,3 +710,7 @@ h1, h2, h3 { font-family: var(--font-display); margin: 0; letter-spacing: -.02em
 
 /* Dropdown lists: readable in both themes (the open list is drawn by the system) */
 select option { background: var(--surface); color: var(--text); }
+
+/* Demo-only bar on the customer page, with the way back to the cafe screen */
+.demo-bar { position: sticky; top: 0; z-index: 40; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: var(--text); color: var(--bg); font-size: 13px; font-weight: 600; text-align: center; }
+.demo-bar .btn { white-space: nowrap; }

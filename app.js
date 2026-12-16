@@ -186,7 +186,8 @@ function pos(v) {
       <p class="tiny" style="margin:0">${esc(T('The sale deducts each ingredient by the approved recipe, saves its cost with the order, prints a receipt and sends the drinks to the barista screen.', 'البيع يخصم كل مكون حسب الوصفة المعتمدة، ويحفظ التكلفة مع الطلب، ويطبع إيصالًا ويرسل المشروبات لشاشة الباريستا.'))}</p></section></div>`;
 }
 
-function custUrl(n) { return location.origin + location.pathname + '?table=' + n + (theme.lang === 'ar' ? '&lang=ar' : ''); }
+/* The printed QR holds the plain link; links opened from the cafe screen add demo=1, which shows a way back. */
+function custUrl(n, demo) { return location.origin + location.pathname + '?table=' + n + (theme.lang === 'ar' ? '&lang=ar' : '') + (demo ? '&demo=1' : ''); }
 function orders(v) {
   const payL = { Cash: T('Cash', 'نقدًا'), Card: T('Card', 'بطاقة'), Wallet: T('Wallet', 'محفظة') };
   const q = v.qwait.length ? `<div class="q-grid">${v.qwait.map(o => `<div class="q-card ${o.expired ? 'expired' : ''}">
@@ -200,7 +201,7 @@ function orders(v) {
   <section class="card stack">
     <div class="toolbar"><h2 style="font-size:16px;display:flex;gap:8px;align-items:center">${icon('orders', 18)} ${esc(T('Waiting for payment', 'بانتظار الدفع'))} <span class="badge" style="background:var(--grad);box-shadow:var(--glow)">${v.qwait.length}</span></h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" data-act="qsimulate">${icon('plus', 16)} ${esc(T('Simulate a customer order', 'محاكاة طلب عميل'))}</button>
-      <a class="btn btn-sm btn-dark" href="${esc(custUrl(1))}" target="_blank" rel="noopener">${icon('ext', 16)} ${esc(T('Open customer page', 'فتح صفحة العميل'))}</a></div></div>
+      <a class="btn btn-sm btn-dark" href="${esc(custUrl(1, true))}" target="_blank" rel="noopener">${icon('ext', 16)} ${esc(T('Open customer page', 'فتح صفحة العميل'))}</a></div></div>
     ${q}
     <p class="tiny" style="margin:0">${esc(T('Payment turns the order into a sale (stock deducted, cost frozen, receipt printed) and sends it to the barista. Unpaid orders expire after 15 minutes, so prank orders never reach the bar.', 'الدفع يحوّل الطلب إلى بيع (خصم المخزون وحفظ التكلفة وطباعة الإيصال) ويرسله للباريستا. الطلبات غير المدفوعة تنتهي بعد 15 دقيقة فلا تصل الطلبات الوهمية للبار.'))}</p>
   </section>
@@ -208,7 +209,7 @@ function orders(v) {
     <div class="toolbar"><h2 style="font-size:16px;display:flex;gap:8px;align-items:center">${icon('qr', 18)} ${esc(T('Table QR codes', 'رموز QR للطاولات'))}</h2>
       <button class="btn btn-sm btn-outline no-print" data-act="printQr">${icon('print', 16)} ${esc(T('Print table cards', 'طباعة بطاقات الطاولات'))}</button></div>
     <div class="qr-grid">${[1, 2, 3, 4, 5, 6].map(n => `<div class="qr-card"><div class="qr-wrap">${QR.svg(custUrl(n))}</div><b>${esc(T('Table', 'طاولة'))} ${n}</b>
-      <span class="tiny">${esc(T('Scan to order · pay at the cashier', 'امسح للطلب · الدفع عند الكاشير'))}</span><a class="no-print" href="${esc(custUrl(n))}" target="_blank" rel="noopener">${esc(T('Open', 'فتح'))} ↗</a></div>`).join('')}</div>
+      <span class="tiny">${esc(T('Scan to order · pay at the cashier', 'امسح للطلب · الدفع عند الكاشير'))}</span><a class="no-print" href="${esc(custUrl(n, true))}" target="_blank" rel="noopener">${esc(T('Open', 'فتح'))} ↗</a></div>`).join('')}</div>
     <p class="tiny no-print" style="margin:0">${esc(T('Demo note: the codes open the live menu. Orders reach this screen when sent from the same browser (another tab or window). In the real app they travel over the internet from any customer phone.', 'ملاحظة: الرموز تفتح القائمة الحقيقية. الطلبات تصل لهذه الشاشة عند إرسالها من نفس المتصفح (تبويب أو نافذة أخرى). في التطبيق الحقيقي تصل عبر الإنترنت من أي هاتف.'))}</p>
   </section>`;
 }
@@ -504,7 +505,8 @@ function renderCustomer() {
         <div class="total"><span>${L('Total', 'الإجمالي')}</span><b>${esc(money(total))}</b></div>
         <button class="btn btn-primary btn-lg btn-block" data-act="custSend">${icon('send', 18, 2.2)} ${L('Send order · pay at the cashier', 'إرسال الطلب · الدفع عند الكاشير')}</button></div>` : ''}`;
   }
-  document.getElementById('app').innerHTML = `<div class="cust">${body}</div>`;
+  const demoBar = params.get('demo') ? `<div class="demo-bar">${icon('qr', 16)}<span>${L('Demo: this is what a customer sees on their phone after scanning the table QR code.', 'عرض تجريبي: هذا ما يراه العميل على هاتفه بعد مسح رمز QR على الطاولة.')}</span><a class="btn btn-sm btn-primary" href="${esc(location.pathname + '?screen=orders')}">${theme.lang === 'ar' ? '→' : '←'} ${L('Back to the cafe screen', 'العودة لشاشة الكافيه')}</a></div>` : '';
+  document.getElementById('app').innerHTML = `${demoBar}<div class="cust">${body}</div>`;
 }
 
 /* Keep the cursor in a text field while the screen re-renders. */
