@@ -68,6 +68,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #120c09;
   --bg-glow-1: rgb(238 167 101 / 10%);
   --bg-glow-2: rgb(194 97 42 / 8%);
@@ -706,3 +707,6 @@ h1, h2, h3 { font-family: var(--font-display); margin: 0; letter-spacing: -.02em
   .mobile-brand { gap: 8px; min-width: 0; }
 }
 @media (max-width: 340px) { .mobile-brand .brand-name { display: none; } }
+
+/* Dropdown lists: readable in both themes (the open list is drawn by the system) */
+select option { background: var(--surface); color: var(--text); }
