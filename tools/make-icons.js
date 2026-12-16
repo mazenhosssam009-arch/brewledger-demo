@@ -6,8 +6,11 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const BG = [15, 118, 110]; // #0f766e
-const FG = [255, 255, 255];
+// Diagonal gradient from espresso (top-left) to caramel (bottom-right).
+const BG_A = [43, 26, 17];   // #2b1a11
+const BG_B = [194, 97, 42];  // #c2612a
+const FG = [255, 244, 232];
+const bgAt = (x, y) => { const t = Math.min(1, Math.max(0, (x + y) / 2 * 1.15 - 0.1)); return BG_A.map((a, i) => a + (BG_B[i] - a) * t * t); };
 
 const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
 const crc32 = buf => { let c = -1; for (const b of buf) c = CRC[(c ^ b) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
@@ -44,6 +47,7 @@ function draw(size, scale) {
     let cover = 0;
     for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) if (cup((x + (i + 0.5) / SS) / size, (y + (j + 0.5) / SS) / size, scale) <= 0) cover++;
     const a = cover / (SS * SS), o = (y * size + x) * 3;
+    const BG = bgAt(x / size, y / size);
     for (let c = 0; c < 3; c++) px[o + c] = Math.round(BG[c] * (1 - a) + FG[c] * a);
   }
   return png(size, px);

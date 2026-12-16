@@ -130,7 +130,7 @@ function compute(S){
   const cartTotal=S.cart.reduce((a,c)=>a+(prod(c.pid).price+(c.oat?OAT_PRICE:0))*c.count,0);
 
   const invRows=ING.map(i=>{const st=stockStatus(d,i.id);const q=d.stock[i.id];const days=q/i.daily;const ro=reorderQty(d,i.id);
-    return{status:st,name:i.name,cat:i.cat,loc:i.loc,stock:qf(q,i.unit),min:qf(i.min,i.unit),cost:unitCostLabel(i.id,d.cost[i.id]),value:money(Math.max(0,q)*d.cost[i.id]),days:q<=0?'Now':days.toFixed(1)+' days',reorder:ro?qf(ro,i.unit):'—'}})
+    return{status:st,name:i.name,cat:i.cat,loc:i.loc,stock:qf(q,i.unit),min:qf(i.min,i.unit),cost:unitCostLabel(i.id,d.cost[i.id]),value:money(Math.max(0,q)*d.cost[i.id]),days:q<=0?'Now':days.toFixed(1)+' days',reorder:ro?qf(ro,i.unit):'—',level:Math.max(0,Math.min(1,q/i.max)),minLevel:i.min/i.max}})
     .filter(r=>(S.filter==='all'||r.status.key===S.filter)&&r.name.toLowerCase().includes(S.q.trim().toLowerCase()));
   const moves=d.moves.slice(0,14).map(m=>({time:m.time,type:m.type,item:ing(m.id).name,qty:(m.qty>0?'+':'')+qf(m.qty,ing(m.id).unit),neg:m.qty<0,cost:money(m.val),src:m.src}));
 
@@ -184,7 +184,14 @@ function compute(S){
 
   return {owner,insights,kpis,hours,alerts:alerts.slice(0,8),alertCount:alerts.length,topProducts:prods.map(p=>({name:p.name,qty:p.qty,rev:money(p.rev),cogs:money(p.cogs),gp:money(p.rev-p.cogs),margin:p.rev?pct((p.rev-p.cogs)/p.rev):'—'})),
     menu,cartLines,cartTotal:money(cartTotal),invRows,moves,wUnit:unitLabel(S.wIng),cUnit:unitLabel(S.cIng),cExpected:qf(d.stock[S.cIng],ing(S.cIng).unit),
-    rec,scan,po,invoices,pl,cash,orders};
+    rec,scan,po,invoices,pl,cash,orders,
+    /* Raw numbers for the charts (the screens only draw them). */
+    viz:{net:f.net,cogs:f.cogs,gp:f.gp,np:f.np,waste:d.wasteCost+Math.max(0,f.countLoss),opex:OPEX_DAY,invVal:f.invVal,
+      orders:f.done.length,avgTicket:f.done.length?f.net/f.done.length:0,margin:f.net?f.gp/f.net:0,
+      hours:hrs.map(x=>({h:x.h,r:x.r})),peak:hrs.reduce((a,x)=>x.r>a.r?x:a,hrs[0]),
+      status:ING.reduce((a,i)=>{a[stockStatus(d,i.id).key]++;return a},{ok:0,low:0,out:0,extra:0}),
+      margins:prods.map(p=>p.rev?(p.rev-p.cogs)/p.rev:0),
+      levels:ING.map(i=>Math.max(0,Math.min(1,d.stock[i.id]/i.max)))}};
 }
 
 /* Actions: each changes a copy of the data and returns the message to show. */
