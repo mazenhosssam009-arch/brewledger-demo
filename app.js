@@ -16,6 +16,7 @@ function defaults() {
 let S = defaults();
 let theme = (() => { try { return JSON.parse(localStorage.getItem(THEME)) || {}; } catch (e) { return {}; } })();
 theme = { mode: theme.mode || 'light', accent: theme.accent || 'caramel', lang: params.get('lang') || theme.lang || 'en', role: theme.role || 'Owner' };
+if (params.get('role') && USERS[params.get('role')]) theme.role = params.get('role');
 S.role = theme.role;
 let shownScreen = null;
 
@@ -472,6 +473,19 @@ function chime(v) { const n = v.tickets.filter(t => t.status === 'new').length;
   lastNew = n; }
 
 /* ------------------------------------------------------- customer page */
+/* ?tour=1 (the printed demo card): one phone shows the whole story, so the customer page can play the cafe's side too. */
+const TOUR = !!params.get('tour');
+function tourPanel(step) {
+  const L = (en, ar) => esc(T(en, ar));
+  const next = [[T('Cashier takes the payment', 'الكاشير يستلم الدفع'), T('Normally the customer walks to the cashier and pays; the cashier taps Cash on the Table orders screen.', 'عادةً يذهب العميل للكاشير ويدفع، فيضغط الكاشير "نقدًا" في شاشة طلبات الطاولات.')],
+    [T('Barista starts the drinks', 'الباريستا يبدأ التحضير'), T('The paid order appeared on the barista screen with a sound. The barista taps Start.', 'ظهر الطلب المدفوع على شاشة الباريستا مع صوت تنبيه. يضغط الباريستا "ابدأ".')],
+    [T('Barista marks it ready', 'الباريستا يجهّز الطلب'), T('When the drinks are done the barista taps Ready, and this page tells the customer.', 'عند الانتهاء يضغط الباريستا "جاهز" فتخبر هذه الصفحة العميل.')],
+    [T('Customer picks it up', 'العميل يستلم الطلب'), T('The barista taps Picked up and the order leaves the screen.', 'يضغط الباريستا "تم الاستلام" فيختفي الطلب من الشاشة.')]][step];
+  return `<section class="card tour">${next ? `<div class="tour-k">${icon('spark', 14, 2.2)} ${L("Demo · play the cafe's part", 'عرض تجريبي · قم بدور الكافيه')}</div><p>${esc(next[1])}</p>
+      <button class="btn btn-dark btn-lg btn-block" data-act="tourNext">${esc(next[0])} →</button>`
+    : `<div class="tour-k">${icon('check', 14, 2.4)} ${L('Order complete', 'اكتمل الطلب')}</div><p>${L('The sale is in the books: stock was deducted by the recipe, the cost was saved with the order, and profit updated. See it from the cafe\'s side:', 'تم تسجيل البيع: خُصم المخزون حسب الوصفة، وحُفظت التكلفة مع الطلب، وتحدّث الربح. شاهده من جهة الكافيه:')}</p>
+      <div class="tour-links"><a class="btn btn-dark" href="./?screen=dash&role=Owner">${icon('dash', 18)} ${L("Owner's dashboard", 'لوحة المالك')}</a><a class="btn btn-outline" href="./?screen=bar&role=Barista">${icon('bar', 18)} ${L('Barista screen', 'شاشة الباريستا')}</a><a class="btn btn-outline" href="./?screen=inv&role=Owner">${icon('inv', 18)} ${L('Stock', 'المخزون')}</a></div>`}</section>`;
+}
 function renderCustomer() {
   const L = (en, ar) => esc(T(en, ar));
   const st = S.myOrder ? qorderStatus(S.d, S.myOrder) : null;
@@ -489,8 +503,9 @@ function renderCustomer() {
       <section class="cust-hero"><h1>${st.step === -1 ? L('Order cancelled', 'تم إلغاء الطلب') : st.step === -2 ? L('Order expired', 'انتهت صلاحية الطلب') : st.step >= 3 ? L('Your order is ready', 'طلبك جاهز') : L('Thanks! Order', 'شكرًا! الطلب') + ' ' + esc(o.id)}</h1>
         <p>${st.step < 0 ? L('Nothing was charged. You can order again.', 'لم يُحصَّل أي مبلغ. يمكنك الطلب مرة أخرى.') : esc(o.cart.map(itemLabel).join(' · ')) + ' · ' + esc(money(o.total))}</p></section>
       ${st.step >= 0 ? `<section class="card"><div class="steps">${steps.map((s, i) => `<div class="step ${i < at ? 'done' : i === at ? 'now' : ''}"><span class="sdot">${i < at ? '✓' : i + 1}</span><div><b>${esc(s[0])}</b><span>${esc(s[1])}</span></div></div>`).join('')}</div></section>` : ''}
+      ${TOUR && st.step >= 0 ? tourPanel(st.step) : ''}
       <button class="btn btn-outline btn-lg" data-act="custNew">${L('Order something else', 'اطلب شيئًا آخر')}</button>
-      <p class="demo-note">${L('This page updates by itself. Demo: orders reach the cafe screen when it is open in the same browser.', 'هذه الصفحة تتحدث تلقائيًا. في العرض: يصل الطلب لشاشة الكافيه إذا كانت مفتوحة في نفس المتصفح.')}</p>`;
+      <p class="demo-note">${TOUR ? L('On a real day this page updates by itself as the cafe staff work on the order.', 'في الواقع تتحدث هذه الصفحة تلقائيًا أثناء عمل الكافيه على الطلب.') : L('This page updates by itself. Demo: orders reach the cafe screen when it is open in the same browser.', 'هذه الصفحة تتحدث تلقائيًا. في العرض: يصل الطلب لشاشة الكافيه إذا كانت مفتوحة في نفس المتصفح.')}</p>`;
   } else {
     body = `${head}
       <section class="cust-hero"><h1>${L('What would you like?', 'ماذا تحب أن تطلب؟')}</h1><p>${L('Order from your phone, then pay at the cashier. No app needed.', 'اطلب من هاتفك ثم ادفع عند الكاشير. بدون تطبيق.')}</p></section>
@@ -505,7 +520,8 @@ function renderCustomer() {
         <div class="total"><span>${L('Total', 'الإجمالي')}</span><b>${esc(money(total))}</b></div>
         <button class="btn btn-primary btn-lg btn-block" data-act="custSend">${icon('send', 18, 2.2)} ${L('Send order · pay at the cashier', 'إرسال الطلب · الدفع عند الكاشير')}</button></div>` : ''}`;
   }
-  const demoBar = params.get('demo') ? `<div class="demo-bar">${icon('qr', 16)}<span>${L('Demo: this is what a customer sees on their phone after scanning the table QR code.', 'عرض تجريبي: هذا ما يراه العميل على هاتفه بعد مسح رمز QR على الطاولة.')}</span><a class="btn btn-sm btn-primary" href="${esc(location.pathname + '?screen=orders')}">${theme.lang === 'ar' ? '→' : '←'} ${L('Back to the cafe screen', 'العودة لشاشة الكافيه')}</a></div>` : '';
+  const tourTip = TOUR && !st ? `<div class="demo-bar">${icon('qr', 16)}<span>${L('Demo: you are the customer at table ', 'عرض تجريبي: أنت العميل على طاولة ')}${TABLE}${L('. Tap drinks, then send the order.', '. اختر المشروبات ثم أرسل الطلب.')}</span></div>` : '';
+  const demoBar = tourTip || (params.get('demo') ? `<div class="demo-bar">${icon('qr', 16)}<span>${L('Demo: this is what a customer sees on their phone after scanning the table QR code.', 'عرض تجريبي: هذا ما يراه العميل على هاتفه بعد مسح رمز QR على الطاولة.')}</span><a class="btn btn-sm btn-primary" href="${esc(location.pathname + '?screen=orders')}">${theme.lang === 'ar' ? '→' : '←'} ${L('Back to the cafe screen', 'العودة لشاشة الكافيه')}</a></div>` : '');
   document.getElementById('app').innerHTML = `${demoBar}<div class="cust">${body}</div>`;
 }
 
@@ -593,6 +609,9 @@ const ACT = {
   /* customer page */
   custOpen: () => set({ custOpen: true }), custClose: () => set({ custOpen: false }),
   custSend: () => { const id = run('qorder', TABLE, S.cart); if (id) { sessionStorage.setItem('bl-my-order', id); set({ cart: [], custOpen: false, myOrder: id }); window.scrollTo({ top: 0 }); } },
+  tourNext: () => { const d = clone(loadD() || S.d), st = qorderStatus(d, S.myOrder); if (!st || st.step < 0) return;
+    if (st.step === 0) Actions.qpay(d, S, 'Cashier', S.myOrder, 'Cash'); else Actions.bar(d, S, 'Barista', st.o.no, ['', 'preparing', 'ready', 'collected'][st.step]);
+    S.receipt = null; S.d = d; persist(); render(); },
   custNew: () => { sessionStorage.removeItem('bl-my-order'); set({ myOrder: null }); }
 };
 
