@@ -1,0 +1,22 @@
+{
+  "name": "BrewLedger – cafe management demo",
+  "short_name": "BrewLedger",
+  "description": "Cafe inventory, recipes, POS, purchasing and profit. Demonstration data only.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f5f4",
+  "theme_color": "#0f766e",
+  "categories": ["business", "productivity", "food"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "New sale", "url": "./?screen=pos", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Stock", "url": "./?screen=inv", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
