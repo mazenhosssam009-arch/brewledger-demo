@@ -12,11 +12,34 @@ database yet.
 |---|---|
 | `index.html` | The page; links the install files |
 | `logic.js` | All calculations (stock, recipes, sales, profit, insights). No screen code |
-| `app.js` | The screens and buttons |
+| `app.js` | The screens and buttons, the customer ordering page (`?table=N`) |
+| `qr.js` | Makes the table QR codes (no outside service) |
 | `styles.css` | The look. **All colours, fonts, corners and spacing are the variables at the top** |
 | `manifest.webmanifest` | Name, icon and colours used when it's added to the home screen |
 | `sw.js` | Offline support: after the first visit it opens without internet |
 | `icons/` | App icons; regenerate with `node tools/make-icons.js` |
+
+## What to show the owner
+
+- **Signed in as** (top of the screen): switch between Owner, Manager, Cashier
+  and Barista. Each sees only their screens. Cashiers and baristas never see
+  costs or profit; only the owner sees reports and Management.
+- **Table orders:** the printable QR card for each table opens the customer
+  menu (`?table=N`). The customer orders and pays at the cashier, and payment
+  sends the drinks to the **Barista screen** (New → Preparing → Ready). Unpaid
+  orders expire after 15 minutes.
+- **Receipts** after every sale, **reports** for today / 7 / 30 days with Excel
+  (CSV) and PDF/print, **recipe approval** (the manager proposes, the owner
+  approves now or from tomorrow), **pack conversion** when receiving (a box of
+  12 × 1 L adds 12 L), **camera scanning** (Chrome on Android and laptops),
+  expenses, a second branch with stock transfers, staff permissions and an
+  activity log.
+- **ع / EN** switches the whole app to Arabic (right to left) and back.
+
+**Demo limit:** there is no server, so a QR order reaches the cashier only
+when both are open in the same browser (two tabs or windows). To show it, open
+the cafe screen in one window and "Open customer page" in another. In the real
+app the order travels over the internet from any customer's phone.
 
 ## Try it on this PC
 
@@ -49,8 +72,11 @@ the icon on Android shows shortcuts for *New sale* and *Stock*.
 ## Restyling it when the client chooses a design
 
 1. **Colours, fonts, corners, spacing:** edit the variables at the top of
-   `styles.css` (`--accent`, `--bg`, `--surface`, `--font`, `--radius`…).
-   Dark mode has its own block under `[data-theme="dark"]`.
+   `styles.css` (`--accent`, `--accent-2`, `--hero-bg`, `--bg`, `--font`,
+   `--radius`…). Dark mode has its own block under `[data-theme="dark"]`.
+   The font (Plus Jakarta Sans) loads from Google Fonts in `index.html`;
+   without internet the system font is used. Drink tile colours are in `ART`
+   at the top of `app.js` and can be swapped for product photos.
 2. **Logo and app icon:** replace the PNGs in `icons/` (same names and sizes),
    and the cup symbol in the sidebar (`brand-mark` in `app.js`).
 3. **Name:** "BrewLedger" is a placeholder; change it in `index.html`,
@@ -65,6 +91,10 @@ The calculations in `logic.js` don't change when the look changes.
   both refund types) was run through `logic.js`; gross profit reconciles.
 - Phone (375 px) and desktop (1280 px) layouts, light and dark mode, and the
   recipe editor were tested in a browser.
-- **Not yet verified:** installing to a home screen and offline mode. The
+- Every screen opened for all four roles in English and Arabic with no errors;
+  the counter sale → receipt, table order → payment → barista → customer status,
+  recipe proposal → approval, scan-receive, expense, transfer and 30-day report
+  flows were run in a browser at phone and desktop sizes.
+- **Not yet verified:** camera scanning on a real phone, installing to a home screen and offline mode. The
   browser used for testing does not allow offline workers. Check both on a real
   phone once the demo is online.
