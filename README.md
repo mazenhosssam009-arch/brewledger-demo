@@ -36,10 +36,24 @@ database yet.
   activity log.
 - **ع / EN** switches the whole app to Arabic (right to left) and back.
 
-**Demo limit:** there is no server, so a QR order reaches the cashier only
-when both are open in the same browser (two tabs or windows). To show it, open
-the cafe screen in one window and "Open customer page" in another. In the real
-app the order travels over the internet from any customer's phone.
+**Live mode:** `live-config.js` holds the address of a Firebase Realtime
+Database made only for this demo (a separate Firebase project, never the
+Spotter one). When it is set, every phone and laptop shares one copy of the
+data: a phone order appears on the cashier and barista screens within a second,
+and the phone's status moves when they tap. A **Live** badge shows the
+connection. **Reset demo data** (palette menu) clears it for every device, so
+press it before a meeting. Add `?offline=1` to a link to use local data only.
+
+Database rules to paste in Firebase (Realtime Database → Rules):
+
+```json
+{ "rules": { ".read": false, ".write": false,
+  "demo": { ".read": true, ".write": true,
+    ".validate": "newData.child('s').isString() && newData.child('s').val().length < 500000" } } }
+```
+
+When `live-config.js` is empty, a QR order reaches the cashier only when both
+are open in the same browser (two tabs or windows).
 
 ## Try it on this PC
 

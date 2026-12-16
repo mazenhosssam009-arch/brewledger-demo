@@ -22,6 +22,61 @@ let shownScreen = null;
 
 function persist() { try { localStorage.setItem(STORE, JSON.stringify({ v: 2, d: S.d })); } catch (e) {} }
 if (!loadD()) persist();
+
+/* ------------------------------------------------------------- live sync
+   With BL_LIVE_DB set (live-config.js), every phone and laptop shares one copy of the demo data
+   in a Firebase Realtime Database: a phone order shows up on the cashier and barista screens at once.
+   Without it (or with ?offline=1) each device keeps its own copy, as before. */
+const LIVE_DB = String(window.BL_LIVE_DB || '').replace(/\/+$/, '');
+const LIVE = !!LIVE_DB && !params.get('offline') && location.protocol !== 'file:';
+const LIVE_URL = LIVE_DB + '/demo.json';
+const live = { state: LIVE ? 'connecting' : 'off', etag: true, cache: null, first: true, queue: Promise.resolve() };
+function liveData(v) { try { const d = v && typeof v.s === 'string' ? JSON.parse(v.s) : null; return d && d.v === 2 ? d : null; } catch (e) { return null; } }
+function liveBody(d) { return JSON.stringify({ s: JSON.stringify(d), t: Date.now() }); }
+function setLive(state) { if (live.state === state) return; live.state = state; document.querySelectorAll('.live-pill').forEach(el => { el.className = 'live-pill ' + state; el.innerHTML = livePillInner(); }); }
+function livePillInner() { return '<i></i>' + esc({ on: T('Live', 'مباشر'), connecting: T('Connecting…', 'جارٍ الاتصال…'), offline: T('Offline', 'غير متصل') }[live.state] || ''); }
+function livePill() { return LIVE ? `<span class="live-pill ${live.state}" title="${esc(T('Orders and changes are shared with every open screen', 'الطلبات والتغييرات تظهر على كل الشاشات المفتوحة'))}">${livePillInner()}</span>` : ''; }
+/* Data from the database: show it, unless someone is typing in a box (it shows on their next tap). */
+function liveAdopt(d) {
+  /* Data was reset on another device: this phone's earlier order no longer exists (a new order may reuse its number). */
+  if (S.myOrder && String(d.epoch || 0) !== (sessionStorage.getItem('bl-my-epoch') || '0')) { S.myOrder = null; sessionStorage.removeItem('bl-my-order'); }
+  S.d = d; try { localStorage.setItem(STORE, JSON.stringify({ v: 2, d })); } catch (e) {}
+  const a = document.activeElement; if (!(a && a.dataset && a.dataset.bind && a.dataset.bind !== 'role')) render();
+}
+/* Send one change. With ETags the change is re-applied to the newest data if another device wrote first. */
+function liveSend(apply) {
+  if (!LIVE) return;
+  const snap = Object.assign({}, S, { d: null, cart: clone(S.cart), draft: S.draft && clone(S.draft) }), mine = S.myOrder;
+  live.queue = live.queue.then(async () => {
+    for (let tries = 0; tries < 5; tries++) {
+      let d = null, etag = null;
+      if (live.etag) {
+        try { const r = await fetch(LIVE_URL, { headers: { 'X-Firebase-ETag': 'true' }, cache: 'no-store' }); etag = r.headers.get('ETag'); const base = liveData(await r.json());
+          if (!etag) live.etag = false; else if (base) { d = clone(base); if (apply && apply(d, snap) == null) return; } }
+        catch (e) { live.etag = false; }
+      }
+      if (!d) d = S.d; // no ETag support: last write wins
+      const r = await fetch(LIVE_URL, { method: 'PUT', headers: live.etag && etag ? { 'if-match': etag } : {}, body: liveBody(d) });
+      if (r.status === 412) continue;
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (snap.myOrder !== mine && S.myOrder === mine) { S.myOrder = snap.myOrder; sessionStorage.setItem('bl-my-order', snap.myOrder); }
+      setLive('on'); return;
+    }
+  }).catch(() => setLive('offline'));
+}
+function liveConnect() {
+  if (!LIVE || !window.EventSource) return;
+  const es = new EventSource(LIVE_URL);
+  const take = (e, merge) => { try { const m = JSON.parse(e.data); if (!m) return;
+      if (m.path === '/') live.cache = merge ? Object.assign(live.cache || {}, m.data) : m.data; else { live.cache = live.cache || {}; live.cache[m.path.replace(/^\//, '')] = m.data; }
+      setLive('on'); const d = liveData(live.cache);
+      if (d) liveAdopt(d); else if (live.first) liveSend(null); // empty database: start it with this device's data
+      live.first = false; } catch (err) {} };
+  es.addEventListener('put', e => take(e, false));
+  es.addEventListener('patch', e => take(e, true));
+  es.addEventListener('cancel', () => { setLive('offline'); es.close(); });
+  es.onerror = () => setLive(navigator.onLine === false ? 'offline' : 'connecting');
+}
 function applyTheme() {
   setLang(theme.lang);
   const h = document.documentElement;
@@ -36,6 +91,7 @@ function run(name, ...args) {
   const msg = Actions[name](d, S, S.role, ...args);
   if (msg == null) return null;
   S.d = d; persist();
+  const role = S.role; liveSend((d2, s2) => Actions[name](d2, s2, role, ...args));
   if (msg !== '' && typeof msg === 'string' && name !== 'qorder') { S.toast = msg; S.toastTone = /⚠/.test(msg) ? 'warn' : 'ok'; requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' })); }
   return msg;
 }
@@ -211,7 +267,7 @@ function orders(v) {
       <button class="btn btn-sm btn-outline no-print" data-act="printQr">${icon('print', 16)} ${esc(T('Print table cards', 'طباعة بطاقات الطاولات'))}</button></div>
     <div class="qr-grid">${[1, 2, 3, 4, 5, 6].map(n => `<div class="qr-card"><div class="qr-wrap">${QR.svg(custUrl(n))}</div><b>${esc(T('Table', 'طاولة'))} ${n}</b>
       <span class="tiny">${esc(T('Scan to order · pay at the cashier', 'امسح للطلب · الدفع عند الكاشير'))}</span><a class="no-print" href="${esc(custUrl(n, true))}" target="_blank" rel="noopener">${esc(T('Open', 'فتح'))} ↗</a></div>`).join('')}</div>
-    <p class="tiny no-print" style="margin:0">${esc(T('Demo note: the codes open the live menu. Orders reach this screen when sent from the same browser (another tab or window). In the real app they travel over the internet from any customer phone.', 'ملاحظة: الرموز تفتح القائمة الحقيقية. الطلبات تصل لهذه الشاشة عند إرسالها من نفس المتصفح (تبويب أو نافذة أخرى). في التطبيق الحقيقي تصل عبر الإنترنت من أي هاتف.'))}</p>
+    <p class="tiny no-print" style="margin:0">${esc(LIVE ? T('Scan a code with any phone: the order appears here within a second, with a sound.', 'امسح الرمز بأي هاتف: يظهر الطلب هنا خلال ثانية مع صوت تنبيه.') : T('Demo note: the codes open the live menu. Orders reach this screen when sent from the same browser (another tab or window). In the real app they travel over the internet from any customer phone.', 'ملاحظة: الرموز تفتح القائمة الحقيقية. الطلبات تصل لهذه الشاشة عند إرسالها من نفس المتصفح (تبويب أو نافذة أخرى). في التطبيق الحقيقي تصل عبر الإنترنت من أي هاتف.'))}</p>
   </section>`;
 }
 
@@ -408,7 +464,7 @@ function receiptModal() {
 /* ----------------------------------------------------------------- layout */
 function tools() {
   const accents = [['caramel', 'linear-gradient(135deg,#eea765,#c2612a)'], ['teal', 'linear-gradient(135deg,#3fd0bd,#0d8a7f)'], ['indigo', 'linear-gradient(135deg,#8f88ff,#5046e5)'], ['rose', 'linear-gradient(135deg,#ff8fab,#d6336c)']];
-  return `<div class="top-tools">
+  return `<div class="top-tools">${livePill()}
     <label class="who"><span class="who-dot">${esc(initials(USERS[S.role].name.en))}</span><span class="sr">${esc(T('Signed in as', 'الدخول باسم'))}</span>
       <select data-bind="role" aria-label="${esc(T('Signed in as', 'الدخول باسم'))}">${Object.keys(USERS).map(r => `<option value="${r}" ${S.role === r ? 'selected' : ''}>${esc(nm(USERS[r].role))}</option>`).join('')}</select></label>
     <button class="icon-btn lang-btn" data-act="lang" aria-label="${esc(T('Switch to Arabic', 'التبديل إلى الإنجليزية'))}">${theme.lang === 'ar' ? 'EN' : 'ع'}</button>
@@ -441,7 +497,7 @@ function render() {
       <nav class="nav">${screens.map(([k, label]) => `<button class="nav-btn" data-act="go" data-arg="${k}" ${S.screen === k ? 'aria-current="page"' : ''}>${icon(k === 'dash' ? 'dash' : k)}<span>${esc(label)}</span>${badge(k) ? `<span class="badge">${badge(k)}</span>` : ''}</button>`).join('')}</nav></div>
       <div class="side-foot">
         ${v.owner ? `<div class="side-card"><div class="k">${esc(T('Net revenue today', 'صافي إيرادات اليوم'))}</div><div class="v">${esc(money0(v.viz.net))}</div><div class="area" style="min-height:40px;height:40px">${areaChart(v.viz.hours, { w: 200, h: 40, peak: false, fillTop: .35 })}</div></div>` : ''}
-        <p class="side-note">${esc(T('Signed in as ', 'الدخول باسم ') + nm(USERS[S.role].name) + T('. Demonstration data, saved on this device only.', '. بيانات تجريبية محفوظة على هذا الجهاز فقط.'))}</p>
+        <p class="side-note">${esc(T('Signed in as ', 'الدخول باسم ') + nm(USERS[S.role].name) + (LIVE ? T('. Demonstration data, shared live with every open screen.', '. بيانات تجريبية مشتركة مباشرةً مع كل الشاشات المفتوحة.') : T('. Demonstration data, saved on this device only.', '. بيانات تجريبية محفوظة على هذا الجهاز فقط.')))}</p>
       </div>
     </aside>
     <div class="main">
@@ -467,9 +523,10 @@ function render() {
 }
 
 /* A short sound when a new order reaches the barista screen. */
-let lastNew = null;
-function chime(v) { const n = v.tickets.filter(t => t.status === 'new').length;
-  if (lastNew !== null && n > lastNew && S.screen === 'bar') { try { const a = new (window.AudioContext || window.webkitAudioContext)(); [880, 1175].forEach((f, i) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; o.connect(g); g.connect(a.destination); g.gain.setValueAtTime(.15, a.currentTime + i * .18); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + i * .18 + .3); o.start(a.currentTime + i * .18); o.stop(a.currentTime + i * .18 + .32); }); } catch (e) {} }
+let lastNew = null, lastQ = null;
+function chime(v) { const n = v.tickets.filter(t => t.status === 'new').length, q = v.qwait.length;
+  const ring = (lastNew !== null && n > lastNew && S.screen === 'bar') || (lastQ !== null && q > lastQ && S.screen === 'orders'); lastQ = q;
+  if (ring) { try { const a = new (window.AudioContext || window.webkitAudioContext)(); [880, 1175].forEach((f, i) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; o.connect(g); g.connect(a.destination); g.gain.setValueAtTime(.15, a.currentTime + i * .18); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + i * .18 + .3); o.start(a.currentTime + i * .18); o.stop(a.currentTime + i * .18 + .32); }); } catch (e) {} }
   lastNew = n; }
 
 /* ------------------------------------------------------- customer page */
@@ -481,8 +538,11 @@ function tourPanel(step) {
     [T('Barista starts the drinks', 'الباريستا يبدأ التحضير'), T('The paid order appeared on the barista screen with a sound. The barista taps Start.', 'ظهر الطلب المدفوع على شاشة الباريستا مع صوت تنبيه. يضغط الباريستا "ابدأ".')],
     [T('Barista marks it ready', 'الباريستا يجهّز الطلب'), T('When the drinks are done the barista taps Ready, and this page tells the customer.', 'عند الانتهاء يضغط الباريستا "جاهز" فتخبر هذه الصفحة العميل.')],
     [T('Customer picks it up', 'العميل يستلم الطلب'), T('The barista taps Picked up and the order leaves the screen.', 'يضغط الباريستا "تم الاستلام" فيختفي الطلب من الشاشة.')]][step];
-  return `<section class="card tour">${next ? `<div class="tour-k">${icon('spark', 14, 2.2)} ${L("Demo · play the cafe's part", 'عرض تجريبي · قم بدور الكافيه')}</div><p>${esc(next[1])}</p>
-      <button class="btn btn-dark btn-lg btn-block" data-act="tourNext">${esc(next[0])} →</button>`
+  return `<section class="card tour">${next ? (LIVE && live.state === 'on'
+      ? `<div class="tour-k">${icon('spark', 14, 2.2)} ${L('Demo · live', 'عرض تجريبي · مباشر')}</div><p>${esc(next[1])} ${L('This page updates by itself when the cafe screen does it.', 'تتحدّث هذه الصفحة تلقائيًا عندما يتم ذلك من شاشة الكافيه.')}</p>
+      <button class="btn btn-outline btn-block" data-act="tourNext">${L('No cafe screen open? Do it from here:', 'لا توجد شاشة كافيه مفتوحة؟ نفّذها من هنا:')} ${esc(next[0])}</button>`
+      : `<div class="tour-k">${icon('spark', 14, 2.2)} ${L("Demo · play the cafe's part", 'عرض تجريبي · قم بدور الكافيه')}</div><p>${esc(next[1])}</p>
+      <button class="btn btn-dark btn-lg btn-block" data-act="tourNext">${esc(next[0])} →</button>`)
     : `<div class="tour-k">${icon('check', 14, 2.4)} ${L('Order complete', 'اكتمل الطلب')}</div><p>${L('The sale is in the books: stock was deducted by the recipe, the cost was saved with the order, and profit updated. See it from the cafe\'s side:', 'تم تسجيل البيع: خُصم المخزون حسب الوصفة، وحُفظت التكلفة مع الطلب، وتحدّث الربح. شاهده من جهة الكافيه:')}</p>
       <div class="tour-links"><a class="btn btn-dark" href="./?screen=dash&role=Owner">${icon('dash', 18)} ${L("Owner's dashboard", 'لوحة المالك')}</a><a class="btn btn-outline" href="./?screen=bar&role=Barista">${icon('bar', 18)} ${L('Barista screen', 'شاشة الباريستا')}</a><a class="btn btn-outline" href="./?screen=inv&role=Owner">${icon('inv', 18)} ${L('Stock', 'المخزون')}</a></div>`}</section>`;
 }
@@ -490,7 +550,7 @@ function renderCustomer() {
   const L = (en, ar) => esc(T(en, ar));
   const st = S.myOrder ? qorderStatus(S.d, S.myOrder) : null;
   const count = S.cart.reduce((a, c) => a + c.count, 0), total = S.cart.reduce((a, c) => a + (prod(c.pid).price + (c.oat ? 10 : 0)) * c.count, 0);
-  const head = `<div class="cust-h"><div class="brand-mark">${icon('pos', 18, 2)}</div><div class="brand-name">BrewLedger</div><span class="spacer"></span>
+  const head = `<div class="cust-h"><div class="brand-mark">${icon('pos', 18, 2)}</div><div class="brand-name">BrewLedger</div><span class="spacer"></span>${livePill()}
     <button class="icon-btn lang-btn" data-act="lang">${theme.lang === 'ar' ? 'EN' : 'ع'}</button><span class="table-chip">${icon('qr', 14)} ${L('Table', 'طاولة')} ${TABLE}</span></div>`;
   let body;
   if (st) {
@@ -564,7 +624,8 @@ const ACT = {
   more: () => set({ moreOpen: !S.moreOpen }),
   goFilter: k => { set({ screen: 'inv', filter: k, toast: '' }); window.scrollTo({ top: 0 }); },
   lang: () => { theme.lang = theme.lang === 'ar' ? 'en' : 'ar'; applyTheme(); shownScreen = null; render(); },
-  reset: () => { if (confirm(T('Reset the demo to the start of the day? All demo changes on this device will be cleared.', 'إعادة العرض لبداية اليوم؟ ستُمسح كل التغييرات على هذا الجهاز.'))) { localStorage.removeItem(STORE); S = defaults(); S.role = theme.role; persist(); S.toast = T('Demo data reset to the start of the day.', 'تمت إعادة البيانات لبداية اليوم.'); shownScreen = null; render(); } },
+  reset: () => { if (confirm(LIVE ? T('Reset the demo to the start of the day? This clears all demo orders and changes on every connected phone and screen.', 'إعادة العرض لبداية اليوم؟ ستُمسح كل الطلبات والتغييرات على كل الهواتف والشاشات المتصلة.') : T('Reset the demo to the start of the day? All demo changes on this device will be cleared.', 'إعادة العرض لبداية اليوم؟ ستُمسح كل التغييرات على هذا الجهاز.'))) { localStorage.removeItem(STORE); sessionStorage.removeItem('bl-my-order'); S = defaults(); S.myOrder = null; S.role = theme.role; persist();
+      if (LIVE) { S.d.epoch = Date.now(); persist(); const fresh = S.d; liveSend(d => { Object.keys(d).forEach(k => delete d[k]); Object.assign(d, clone(fresh)); return ''; }); } S.toast = T('Demo data reset to the start of the day.', 'تمت إعادة البيانات لبداية اليوم.'); shownScreen = null; render(); } },
   closeToast: () => set({ toast: '' }),
   themeToggle: () => set({ themeOpen: !S.themeOpen }),
   mode: m => { theme.mode = m; applyTheme(); render(); },
@@ -608,9 +669,11 @@ const ACT = {
   transfer: () => { if (run('transfer') == null) { S.toast = T('Enter a quantity above zero.', 'أدخل كمية أكبر من صفر.'); S.toastTone = 'warn'; } render(); },
   /* customer page */
   custOpen: () => set({ custOpen: true }), custClose: () => set({ custOpen: false }),
-  custSend: () => { const id = run('qorder', TABLE, S.cart); if (id) { sessionStorage.setItem('bl-my-order', id); set({ cart: [], custOpen: false, myOrder: id }); window.scrollTo({ top: 0 }); } },
-  tourNext: () => { const d = clone(loadD() || S.d), st = qorderStatus(d, S.myOrder); if (!st || st.step < 0) return;
-    if (st.step === 0) Actions.qpay(d, S, 'Cashier', S.myOrder, 'Cash'); else Actions.bar(d, S, 'Barista', st.o.no, ['', 'preparing', 'ready', 'collected'][st.step]);
+  custSend: () => { const id = run('qorder', TABLE, S.cart); if (id) { sessionStorage.setItem('bl-my-order', id); sessionStorage.setItem('bl-my-epoch', String(S.d.epoch || 0)); set({ cart: [], custOpen: false, myOrder: id }); window.scrollTo({ top: 0 }); } },
+  tourNext: () => { const id = S.myOrder, step = d => { const st = qorderStatus(d, id); if (!st || st.step < 0 || st.step > 3) return null;
+      return st.step === 0 ? Actions.qpay(d, S, 'Cashier', id, 'Cash') : Actions.bar(d, S, 'Barista', st.o.no, ['', 'preparing', 'ready', 'collected'][st.step]); };
+    const d = clone(loadD() || S.d), st0 = qorderStatus(d, id); if (step(d) == null) return; const want = st0.step + 1;
+    liveSend((d2, s2) => { const st = qorderStatus(d2, id); return st && st.step === want - 1 ? (step(d2), '') : null; });
     S.receipt = null; S.d = d; persist(); render(); },
   custNew: () => { sessionStorage.removeItem('bl-my-order'); set({ myOrder: null }); }
 };
@@ -646,6 +709,7 @@ if (startScreen) S.screen = startScreen;
 document.body.insertAdjacentHTML('beforeend', '<div class="cam" id="cam"><video playsinline muted></video><div class="cam-frame"></div><div class="cam-bar"><span></span><button class="btn btn-outline" onclick="closeCamera()">✕</button></div></div>');
 applyTheme();
 render();
+liveConnect();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
