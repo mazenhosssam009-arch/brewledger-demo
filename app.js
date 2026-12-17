@@ -6,10 +6,15 @@ const THEME = 'brewledger-theme-v2';
 const params = new URLSearchParams(location.search);
 const TABLE = parseInt(params.get('table'), 10) || 0; // ?table=N opens the customer ordering page
 
-function loadD() { try { const saved = JSON.parse(localStorage.getItem(STORE)); if (saved && saved.v === 2 && saved.d && saved.d.v === 2) return saved.d; } catch (e) {} return null; }
+function loadD() { try { const saved = JSON.parse(localStorage.getItem(STORE)); if (saved && saved.v === DATA_V && saved.d && saved.d.v === DATA_V) return saved.d; } catch (e) {} return null; }
 function defaults() {
   return { d: loadD() || seed(), screen: 'dash', role: 'Owner', cart: [], oat: false, pay: 'Cash', toast: '', toastTone: 'ok',
     q: '', filter: 'all', wIng: 'milk', wQty: '250', wReason: 'spill', cIng: 'beans', cQty: '', recPid: 'caramelM', draft: null, recWhen: 'now',
+    insTab: 'money', lvl: localStorage.getItem('bl-lvl') || 'simple', mTrace: null, mHelp: null, mQ: null, askIn: '', askQ: '', me: localStorage.getItem('bl-me') || null, voted: localStorage.getItem('bl-voted') || null, signOpen: false, cPhone: '', cName: '', cCode: '', fbStars: 0, fbText: '', fbReply: '',
+    rqIng: 'chicken', rqQty: '', rqNote: '', rcv: {}, paWho: 'Barista', paKind: 'bonus', paAmt: '', paNote: '',
+    caseOpen: null, rvNote: '', dvIng: 'milk', dvQty: '', dvReason: 'asked', dvRef: '', limFree: '',
+    wName: '', wPhone: '', wSalary: '4000', wRole: 'Waiter', sName: '', sPhone: '', sItems: '', sDays: '15', sLead: '2', tamper: false,
+    xs: [], src: 'counter', tip: '', mdisc: null, discOpen: false, dKind: 'pct10', dReason: 'regular', dStaff: 'Barista', pin: '', shFloat: '500', shCount: '', shClosing: false, station: null, rfReason: 'mistake',
     scan: '', scanPacks: '1', range: 1, adminTab: 'offers', ofPid: 'mochaM', ofType: 'pct', ofVal: '20', ofDays: 'week', ofHours: 'all', eName: '', eAmt: '', eFreq: 'once', tIng: 'beans', tQty: '500',
     themeOpen: false, moreOpen: false, receipt: null, custOpen: false, myOrder: sessionStorage.getItem('bl-my-order') || null };
 }
@@ -20,7 +25,7 @@ if (params.get('role') && USERS[params.get('role')]) theme.role = params.get('ro
 S.role = theme.role;
 let shownScreen = null;
 
-function persist() { try { localStorage.setItem(STORE, JSON.stringify({ v: 2, d: S.d })); } catch (e) {} }
+function persist() { try { localStorage.setItem(STORE, JSON.stringify({ v: DATA_V, d: S.d })); } catch (e) {} }
 if (!loadD()) persist();
 
 /* ------------------------------------------------------------- live sync
@@ -31,7 +36,7 @@ const LIVE_DB = String(window.BL_LIVE_DB || '').replace(/\/+$/, '');
 const LIVE = !!LIVE_DB && !params.get('offline') && location.protocol !== 'file:';
 const LIVE_URL = LIVE_DB + '/demo.json';
 const live = { state: LIVE ? 'connecting' : 'off', etag: true, cache: null, first: true, queue: Promise.resolve() };
-function liveData(v) { try { const d = v && typeof v.s === 'string' ? JSON.parse(v.s) : null; return d && d.v === 2 ? d : null; } catch (e) { return null; } }
+function liveData(v) { try { const d = v && typeof v.s === 'string' ? JSON.parse(v.s) : null; return d && d.v === DATA_V ? d : null; } catch (e) { return null; } }
 function liveBody(d) { return JSON.stringify({ s: JSON.stringify(d), t: Date.now() }); }
 function setLive(state) { if (live.state === state) return; live.state = state; document.querySelectorAll('.live-pill').forEach(el => { el.className = 'live-pill ' + state; el.innerHTML = livePillInner(); }); }
 function livePillInner() { return '<i></i>' + esc({ on: T('Live', 'مباشر'), connecting: T('Connecting…', 'جارٍ الاتصال…'), offline: T('Offline', 'غير متصل') }[live.state] || ''); }
@@ -40,7 +45,7 @@ function livePill() { return LIVE ? `<span class="live-pill ${live.state}" title
 function liveAdopt(d) {
   /* Data was reset on another device: this phone's earlier order no longer exists (a new order may reuse its number). */
   if (S.myOrder && String(d.epoch || 0) !== (sessionStorage.getItem('bl-my-epoch') || '0')) { S.myOrder = null; sessionStorage.removeItem('bl-my-order'); }
-  S.d = d; try { localStorage.setItem(STORE, JSON.stringify({ v: 2, d })); } catch (e) {}
+  S.d = d; try { localStorage.setItem(STORE, JSON.stringify({ v: DATA_V, d })); } catch (e) {}
   const a = document.activeElement; if (!(a && a.dataset && a.dataset.bind && a.dataset.bind !== 'role')) render();
 }
 /* Send one change. With ETags the change is re-applied to the newest data if another device wrote first. */
@@ -87,6 +92,7 @@ function applyTheme() {
 function set(patch) { Object.assign(S, patch); render(); }
 /* Every change: take the newest saved data (another tab may have changed it), apply the action, save. */
 function run(name, ...args) {
+  if (S.role === 'Auditor' && name !== 'login' && !TABLE) return null; // the auditor changes nothing
   const fresh = loadD(); const d = clone(fresh || S.d);
   const msg = Actions[name](d, S, S.role, ...args);
   if (msg == null) return null;
@@ -95,6 +101,11 @@ function run(name, ...args) {
   if (msg !== '' && typeof msg === 'string' && name !== 'qorder') { S.toast = msg; S.toastTone = /⚠/.test(msg) ? 'warn' : 'ok'; requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' })); }
   return msg;
 }
+/* Role rules: a clear message instead of a silent failure. */
+function denied(act) { if (perm(S.d, S.role, act) === 'yes') return false;
+  S.toast = T('Your role cannot do this. The owner can change it in Staff.', 'دورك لا يسمح بذلك. يمكن للمالك تغييره من شاشة العاملين.'); S.toastTone = 'warn'; render(); return true; }
+const READ_ONLY_OK = ['go', 'more', 'goFilter', 'lang', 'reset', 'closeToast', 'themeToggle', 'mode', 'accent', 'receiptOf', 'closeReceipt', 'printReceipt', 'printQr', 'filter', 'range', 'exportCsv', 'printReport',
+  'adminTab', 'exportJournal', 'exportAudit', 'tamper', 'caseOpen', 'dvPick', 'insTab', 'lvl', 'mTrace', 'mHelp', 'mQ', 'ask', 'askS', 'recPick', 'station', 'wPick', 'cPick', 'scan'];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => Math.round(n).toLocaleString('en-US');
 
@@ -103,6 +114,7 @@ const ICONS = {
   dash: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   pos: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z"/><path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M8 3v3M12 3v3"/>',
   iced: '<path d="M6 7h12l-1.6 13a1.5 1.5 0 0 1-1.5 1.3H9.1a1.5 1.5 0 0 1-1.5-1.3L6 7z"/><path d="M5 7h14M13 7l2-5"/><rect x="9" y="11" width="3" height="3" rx=".6"/><rect x="12.5" y="14" width="2.6" height="2.6" rx=".6"/>',
+  food: '<path d="M4 11a8 8 0 0 1 16 0z"/><path d="M3 14h18"/><path d="M5 17h14a2 2 0 0 1-2 3H7a2 2 0 0 1-2-3z"/>',
   inv: '<path d="M21 8 12 3 3 8v8l9 5 9-5V8z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   rec: '<path d="M4 4h11a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3V4z"/><path d="M18 7h2v13M8 9h6M8 13h6"/>',
   pur: '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
@@ -110,6 +122,13 @@ const ICONS = {
   orders: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   bar: '<path d="M5 11h12v3a6 6 0 0 1-6 6h0a6 6 0 0 1-6-6v-3z"/><path d="M17 12h1a2.5 2.5 0 0 1 0 5h-1"/><path d="M8 3c0 2 2 2 2 4M12 3c0 2 2 2 2 4"/>',
   admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  acct: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h2M12 18h4"/>',
+  aud: '<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6l-8-3z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  staff: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5.5 5"/>',
+  money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v5M18 9.5v5"/>',
+  cust: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.7.8 2.7 2.5 3 5.2"/>',
+  insights: '<path d="M3 20h18M6 16v-4M11 16V8M16 16v-6M21 4l-5 5-4-3-6 5"/>',
+  risk: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v3.5M11 14h0"/>',
   more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="8" r="1"/>',
@@ -139,9 +158,11 @@ const ICONS = {
 const icon = (n, s = 20, w = 1.8) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
 const ART = { latteM: ['linear-gradient(140deg,#e0b285,#9a6136)', 'pos'], latteL: ['linear-gradient(140deg,#cf9a6a,#7a4524)', 'pos'], caramelM: ['linear-gradient(140deg,#ffc664,#c8601a)', 'pos'],
-  icedVanL: ['linear-gradient(140deg,#a9dcf6,#4f86d6)', 'iced'], mochaM: ['linear-gradient(140deg,#9a6644,#3b1f13)', 'pos'], espresso: ['linear-gradient(140deg,#6b4632,#1d110a)', 'pos'] };
+  icedVanL: ['linear-gradient(140deg,#a9dcf6,#4f86d6)', 'iced'], mochaM: ['linear-gradient(140deg,#9a6644,#3b1f13)', 'pos'], espresso: ['linear-gradient(140deg,#6b4632,#1d110a)', 'pos'],
+  chkSand: ['linear-gradient(140deg,#f6c27a,#c26a2b)', 'food'], friesR: ['linear-gradient(140deg,#ffe08a,#e0a21b)', 'food'] };
 const CAT_COLOR = { Coffee: 'linear-gradient(140deg,#9a6644,#4a2a18)', Dairy: 'linear-gradient(140deg,#8fc3f5,#4f86d6)', Syrups: 'linear-gradient(140deg,#ffc664,#d9791b)',
-  Sauces: 'linear-gradient(140deg,#b0704a,#5e2f17)', Packaging: 'linear-gradient(140deg,#b2a6ff,#7462e8)', Condiments: 'linear-gradient(140deg,#7ee0a6,#22a55b)' };
+  Sauces: 'linear-gradient(140deg,#b0704a,#5e2f17)', Packaging: 'linear-gradient(140deg,#b2a6ff,#7462e8)', Condiments: 'linear-gradient(140deg,#7ee0a6,#22a55b)',
+  Bakery: 'linear-gradient(140deg,#f6c27a,#b8742f)', Meat: 'linear-gradient(140deg,#ff9a8b,#d1454a)', Frozen: 'linear-gradient(140deg,#a8e6ff,#3aa0d8)' };
 const initials = name => { const w = name.replace(/[()0-9/]/g, ' ').split(' ').filter(Boolean); return (w[0] ? [...w[0]][0] : '') + (w[1] ? [...w[1]][0] : ''); };
 const avatar = (name, bg) => `<span class="avatar" style="--av:${bg}">${esc(initials(name).toUpperCase())}</span>`;
 
@@ -170,13 +191,20 @@ function donut(parts, center, sub) {
 /* ------------------------------------------------------------------ screens */
 const SCREENS = () => [
   ['dash', T('Dashboard', 'لوحة التحكم'), T('Home', 'الرئيسية'), T('Today at a glance. Every figure is calculated from the records in this demo.', 'اليوم في لمحة. كل رقم محسوب من سجلات هذا العرض.')],
+  ['money', T('My money', 'أموالي'), T('Money', 'أموالي'), T('Today\'s money in plain words: where it came from, where it went, what you keep, and answers to your questions.', 'أموال اليوم بكلمات بسيطة: من أين أتت وأين ذهبت وماذا يتبقى لك، وإجابات أسئلتك.')],
   ['pos', T('Point of sale', 'نقطة البيع'), T('Sell', 'بيع'), T('A sale deducts the approved recipe from stock and records revenue at once.', 'البيع يخصم الوصفة المعتمدة من المخزون ويسجّل الإيراد فورًا.')],
   ['orders', T('Table orders', 'طلبات الطاولات'), T('Orders', 'الطلبات'), T('Customers scan the table QR code, order on their phone, and pay here.', 'العملاء يمسحون رمز QR على الطاولة، يطلبون من هاتفهم، ويدفعون هنا.')],
-  ['bar', T('Barista screen', 'شاشة الباريستا'), T('Barista', 'الباريستا'), T('Paid orders appear here in order. Tap to move each drink along.', 'الطلبات المدفوعة تظهر هنا بالترتيب. اضغط لنقل كل مشروب للمرحلة التالية.')],
+  ['bar', T('Kitchen & bar', 'المطبخ والبار'), T('Kitchen', 'المطبخ'), T('Paid orders appear here in order: drinks on the bar screen, food on the kitchen screen.', 'الطلبات المدفوعة تظهر هنا بالترتيب: المشروبات على شاشة البار والطعام على شاشة المطبخ.')],
   ['inv', T('Inventory', 'المخزون'), T('Stock', 'المخزون'), T('Live stock, status, forecasts, waste, counts and the full movement history.', 'المخزون الحالي والحالة والتوقعات والهالك والجرد وسجل الحركات.')],
   ['rec', T('Recipe builder', 'الوصفات'), T('Recipes', 'الوصفات'), T('The owner decides every quantity. Changes create a new version; old sales keep theirs.', 'المالك يحدد كل كمية. أي تغيير ينشئ نسخة جديدة؛ المبيعات القديمة تحتفظ بنسختها.')],
   ['pur', T('Purchasing', 'المشتريات'), T('Buy', 'الشراء'), T('Scan items, receive deliveries, suppliers, prices and invoices.', 'مسح الأصناف واستلام التوريدات والموردين والأسعار والفواتير.')],
+  ['acct', T('Accounting', 'المحاسبة'), T('Accounts', 'المحاسبة'), T('Daily closing, what you owe suppliers, payroll, VAT and the journal, all written by the system.', 'الإقفال اليومي والمستحق للموردين والمرتبات والضريبة ودفتر اليومية، يكتبها النظام بنفسه.')],
   ['rep', T('Financial reports', 'التقارير المالية'), T('Reports', 'التقارير'), T('Revenue, cost, waste, expenses and profit for any period, each line showing how it was calculated.', 'الإيرادات والتكلفة والهالك والمصروفات والربح لأي فترة، مع طريقة حساب كل بند.')],
+  ['aud', T('Audit', 'المراجعة'), T('Audit', 'المراجعة'), T('Checks anyone can trust: the sealed log, cash by shift, discounts and refunds, deliveries and stock.', 'فحوص موثوقة: السجل المختوم والنقدية بالوردية والخصومات والمرتجعات والتوريدات والمخزون.')],
+  ['cust', T('Customers', 'العملاء'), T('Customers', 'العملاء'), T('Members and points, ratings and complaints, the drink-of-the-week vote and ideas to bring people back.', 'الأعضاء والنقاط والتقييمات والشكاوى وتصويت مشروب الأسبوع وأفكار لإعادة العملاء.')],
+  ['insights', T('Business insights', 'رؤى العمل'), T('Insights', 'رؤى'), T('Break-even, the year month by month, which menu items earn the most, busy hours and next week\'s sales.', 'نقطة التعادل والسنة شهرًا بشهر وأي الأصناف تربح أكثر وساعات الذروة ومبيعات الأسبوع القادم.')],
+  ['risk', T('Suspicious activity', 'نشاط مريب'), T('Checks', 'الفحوص'), T('Cash gaps, missing stock, unusual discounts and refunds, in plain words, with the evidence and what to do next.', 'فروقات النقد ونقص المخزون والخصومات والمرتجعات غير المعتادة، بكلمات بسيطة مع الأدلة وماذا تفعل.')],
+  ['staff', T('Staff', 'العاملون'), T('Staff', 'العاملون'), T('Workers, salaries, and what each role can see and do.', 'العاملون والمرتبات وما يمكن لكل دور رؤيته وفعله.')],
   ['admin', T('Management', 'الإدارة'), T('Manage', 'الإدارة'), T('Expenses, branches, staff permissions and a log of every action.', 'المصروفات والفروع وصلاحيات العاملين وسجل بكل إجراء.')]
 ];
 
@@ -226,22 +254,53 @@ function dashboard(v) {
 }
 
 function pos(v) {
+  const L = (en, ar) => esc(T(en, ar)), t = v.till, sh = v.shift, pmD = perm(S.d, S.role, S.dKind === 'staff' ? 'staffMeal' : 'disc'), boss = pmD === 'yes';
+  const canDisc = perm(S.d, S.role, 'disc') !== 'no' || perm(S.d, S.role, 'staffMeal') !== 'no';
   const inCart = pid => S.cart.filter(c => c.pid === pid).reduce((a, c) => a + c.count, 0);
   const cart = S.cart.length ? v.cartLines.map(c => `<div class="cart-line"><div class="n"><span class="qty-pill">${c.count}×</span>${esc(c.name)}</div><div class="num" style="font-weight:700">${c.was ? `<s class="was">${esc(c.was)}</s> ` : ''}${esc(c.total)}</div>
-    <button class="icon-btn" data-act="remove" data-arg="${c.ix}" aria-label="${esc(T('Remove one', 'إزالة واحد'))}">${icon('minus', 16)}</button></div>`).join('')
-    : `<div class="empty"><div class="empty-ic">${icon('cart', 28)}</div><b style="color:var(--text)">${esc(T('No items yet', 'لا توجد أصناف'))}</b><div>${esc(T('Tap a drink to start an order.', 'اضغط على مشروب لبدء الطلب.'))}</div></div>`;
-  return `<div class="pos"><div class="stack">
-    <label class="toggle"><input type="checkbox" data-act="toggleOat" ${S.oat ? 'checked' : ''}><span><b>${esc(T('Oat milk', 'حليب الشوفان'))}</b> <span class="muted">${esc(T('+EGP 10 · the recipe swaps milk for oat milk', '+10 ج.م · تستبدل الوصفة الحليب بحليب الشوفان'))}</span></span></label>
-    <div class="menu-grid">${v.menu.map(m => { const [bg, ic] = ART[m.pid]; const n = inCart(m.pid); return `<button class="menu-item" data-act="add" data-arg="${m.pid}">
+    <button class="icon-btn" data-act="remove" data-arg="${c.ix}" aria-label="${L('Remove one', 'إزالة واحد')}">${icon('minus', 16)}</button></div>`).join('')
+    : `<div class="empty"><div class="empty-ic">${icon('cart', 28)}</div><b style="color:var(--text)">${L('No items yet', 'لا توجد أصناف')}</b><div>${L('Tap an item to start an order.', 'اضغط على صنف لبدء الطلب.')}</div></div>`;
+  /* The till shift: open with a starting amount, close with a blind count. */
+  const shiftBar = sh ? `<div class="banner" style="flex-wrap:wrap"><span>${icon('wallet', 18)} <b>${L('Shift', 'الوردية')} ${esc(sh.id)}</b> · ${esc(sh.who)} · ${L('since', 'منذ')} ${esc(sh.since)} · ${L('starting cash', 'المبلغ الافتتاحي')} ${esc(sh.float)}${sh.blind ? '' : ` · <b>${L('drawer should hold', 'الدرج يجب أن يحتوي')} ${esc(sh.expected)}</b>`}</span>
+      <span class="btns"><button class="btn btn-sm btn-outline" data-act="shClose">${L('Close shift', 'إغلاق الوردية')}</button></span></div>
+    ${S.shClosing ? `<section class="card stack"><h2 style="font-size:16px;display:flex;gap:8px;align-items:center">${icon('lock', 18)} ${L('Close the shift', 'إغلاق الوردية')}</h2>
+      <p class="tiny" style="margin:0">${sh.blind ? L('Count all the cash in the drawer, including the starting cash. You will not see the expected amount before you enter your count; the manager and owner see both.', 'عُدّ كل النقود في الدرج بما فيها المبلغ الافتتاحي. لن ترى المبلغ المتوقع قبل إدخال العدّ؛ المدير والمالك يريان الاثنين.') : L('Cashiers count blind: they do not see the expected amount, so a count cannot be adjusted to match.', 'الكاشير يعدّ دون رؤية المبلغ المتوقع، فلا يمكن تعديل العدّ ليطابقه.')}</p>
+      <div class="row" style="gap:10px;align-items:flex-end"><label class="field" style="flex:0 1 220px">${L('Cash counted (EGP)', 'النقد المعدود (ج.م)')}<input class="input" type="number" min="0" inputmode="decimal" data-bind="shCount" value="${esc(S.shCount)}"></label>
+        <button class="btn btn-dark" data-act="closeShift">${L('Close shift and record the count', 'إغلاق الوردية وتسجيل العدّ')}</button></div></section>` : ''}`
+    : `<section class="card stack"><h2 style="font-size:16px;display:flex;gap:8px;align-items:center">${icon('wallet', 18)} ${L('Open a shift to start selling', 'افتح وردية لبدء البيع')}</h2>
+      <div class="row" style="gap:10px;align-items:flex-end"><label class="field" style="flex:0 1 220px">${L('Starting cash in the drawer (EGP)', 'المبلغ الافتتاحي في الدرج (ج.م)')}<input class="input" type="number" min="0" inputmode="decimal" data-bind="shFloat" value="${esc(S.shFloat)}"></label>
+        <button class="btn btn-primary" data-act="openShift">${icon('check', 18, 2.2)} ${L('Open shift', 'فتح الوردية')}</button></div></section>`;
+  const srcs = [['counter', T('Counter / table', 'الكاشير / طاولة')], ['talabat', T('Talabat', 'طلبات')], ['own', T('Own delivery', 'توصيل خاص')]];
+  const kinds = [['pct10', '10%'], ['pct20', '20%'], ['free', T('Free (on the house)', 'مجاني (ضيافة)')], ['staff', T('Staff meal', 'وجبة موظف')]];
+  const discPanel = S.discOpen ? `<div class="stack" style="gap:10px;padding:12px;border:1px solid var(--border);border-radius:14px">
+      <div class="seg" role="group" style="flex-wrap:wrap">${kinds.map(([k, l]) => `<button data-act="dKind" data-arg="${k}" aria-pressed="${S.dKind === k}">${esc(l)}</button>`).join('')}</div>
+      ${S.dKind === 'staff' ? `<div class="chips">${STAFF.map(r => `<button class="chip" data-act="dStaff" data-arg="${r}" aria-pressed="${S.dStaff === r}">${esc(userName(r))}</button>`).join('')}</div>`
+        : `<label class="field">${L('Reason', 'السبب')}<select class="select" data-bind="dReason">${['regular', 'complaint', 'guest'].map(k => `<option value="${k}" ${S.dReason === k ? 'selected' : ''}>${esc(nm(DREASONS[k]))}</option>`).join('')}</select></label>`}
+      ${pmD !== 'pin' ? '' : `<label class="field">${L('Manager PIN', 'رمز المدير')} <span class="tiny">(${L('demo PIN', 'رمز العرض')} ${MGR_PIN})</span><input class="input" type="password" inputmode="numeric" autocomplete="off" data-bind="pin" value="${esc(S.pin)}"></label>`}
+      ${pmD === 'no' ? `<div class="notice info">${L('Your role cannot give this. The owner can change it in Staff.', 'دورك لا يسمح بذلك. يمكن للمالك تغييره من شاشة العاملين.')}</div>` : `<button class="btn btn-dark" data-act="applyDisc">${icon('check', 16, 2.2)} ${boss ? L('Apply', 'تطبيق') : L('Manager approves', 'موافقة المدير')}</button>`}</div>` : '';
+  return `${shiftBar}<div class="pos"><div class="stack">
+    <div class="seg" role="group" aria-label="${L('Order type', 'نوع الطلب')}" style="flex-wrap:wrap">${srcs.map(([k, l]) => `<button data-act="src" data-arg="${k}" aria-pressed="${(S.src || 'counter') === k}">${icon(k === 'counter' ? 'pos' : 'send', 15)} ${esc(l)}</button>`).join('')}</div>
+    <label class="toggle"><input type="checkbox" data-act="toggleOat" ${S.oat ? 'checked' : ''}><span><b>${L('Oat milk', 'حليب الشوفان')}</b> <span class="muted">${L('+EGP 10 · the recipe swaps milk for oat milk', '+10 ج.م · تستبدل الوصفة الحليب بحليب الشوفان')}</span></span></label>
+    <div class="field">${L('Add to the next item', 'أضف للصنف التالي')}<div class="chips">${Object.keys(EXTRAS).map(k => `<button class="chip" data-act="xs" data-arg="${k}" aria-pressed="${S.xs.includes(k)}">${esc(nm(EXTRAS[k].name))}${EXTRAS[k].price ? ` <span class="cnt">+${EXTRAS[k].price}</span>` : ''}</button>`).join('')}</div></div>
+    <div class="menu-grid">${v.menu.map(m => { const [bg, ic] = ART[m.pid]; const n = inCart(m.pid); return `<button class="menu-item${m.out ? ' sold' : ''}" data-act="add" data-arg="${m.pid}" ${m.out ? 'disabled' : ''}>${m.out ? `<span class="offer-tag on-art sold-tag">${L('Finished', 'نفد')}</span>` : ''}
       ${n ? `<span class="in-cart">${n}</span>` : ''}<span class="menu-art" style="--art:${bg}">${icon(ic, 46, 1.6)}</span>
-      <span class="name">${esc(m.name)}</span><span class="meta">${esc(m.size)} · ${esc(T('recipe', 'وصفة'))} ${m.ver}</span>
+      <span class="name">${esc(m.name)}</span><span class="meta">${esc(m.size)} · ${L('recipe', 'وصفة')} ${m.ver}</span>
       ${m.tag ? `<span class="offer-tag on-art">${esc(m.tag)}</span>` : ''}
-      <span class="foot"><span class="price">${m.was ? `<s class="was">${esc(m.was)}</s> ` : ''}${esc(m.price)}</span><span class="plus">${icon('plus', 18, 2.4)}</span></span></button>`; }).join('')}</div></div>
-    <section class="card cart"><div class="card-h" style="margin:0"><h2>${icon('receipt', 18)} ${esc(T('Current order', 'الطلب الحالي'))}</h2>${S.cart.length ? `<button class="btn btn-sm btn-outline" data-act="clearCart">${esc(T('Clear', 'مسح'))}</button>` : ''}</div>
-      ${cart}<hr class="receipt-sep"><div class="total"><span>${esc(T('Total', 'الإجمالي'))}</span><b>${esc(v.cartTotal)}</b></div>
-      <div class="seg" role="group" style="width:100%">${['Cash', 'Card', 'Wallet'].map(p => `<button style="flex:1" data-act="pay" data-arg="${p}" aria-pressed="${S.pay === p}">${esc(T(p, { Cash: 'نقدًا', Card: 'بطاقة', Wallet: 'محفظة' }[p]))}</button>`).join('')}</div>
-      <button class="btn btn-primary btn-block btn-lg" data-act="checkout" ${S.cart.length ? '' : 'disabled'}>${icon('check', 20, 2.4)} ${esc(T('Complete sale', 'إتمام البيع'))}</button>
-      <p class="tiny" style="margin:0">${esc(T('The sale deducts each ingredient by the approved recipe, saves its cost with the order, prints a receipt and sends the drinks to the barista screen.', 'البيع يخصم كل مكون حسب الوصفة المعتمدة، ويحفظ التكلفة مع الطلب، ويطبع إيصالًا ويرسل المشروبات لشاشة الباريستا.'))}</p></section></div>`;
+      <span class="foot"><span class="price">${m.was ? `<s class="was">${esc(m.was)}</s> ` : ''}${esc(m.price)}</span><span class="plus">${icon('plus', 18, 2.4)}</span></span></button>`; }).join('')}</div>
+    <div class="field">${L('Last orders (tap for receipt or refund)', 'آخر الطلبات (اضغط للإيصال أو الاسترداد)')}<div class="chips">${v.recent.map(o => `<button class="chip" data-act="receiptOf" data-arg="${o.no}"><b>${esc(o.no)}</b>&nbsp;${esc(o.time)} · ${esc(o.total)}${o.status !== 'done' ? ' · ' + L('refunded', 'مسترد') : ''}</button>`).join('')}</div></div></div>
+    <section class="card cart"><div class="card-h" style="margin:0"><h2>${icon('receipt', 18)} ${L('Current order', 'الطلب الحالي')}</h2>${S.cart.length ? `<button class="btn btn-sm btn-outline" data-act="clearCart">${L('Clear', 'مسح')}</button>` : ''}</div>
+      ${cart}<hr class="receipt-sep">
+      ${t.disc ? `<div class="total" style="font-size:14px"><span>${L('Subtotal', 'المجموع')}</span><span>${esc(t.sub)}</span></div><div class="cart-line"><div class="n small">${esc(t.discL)}</div><div class="num" style="font-weight:700">${esc(t.disc)}</div><button class="icon-btn" data-act="clearDisc" aria-label="${L('Remove discount', 'إزالة الخصم')}">${icon('close', 14)}</button></div>` : ''}
+      <div class="total"><span>${L('Total', 'الإجمالي')}</span><b>${esc(t.total)}</b></div>
+      ${S.mdisc || !canDisc ? '' : `<button class="btn btn-sm btn-outline" data-act="discOpen" ${S.cart.length ? '' : 'disabled'}>${icon('percent', 15)} ${L('Discount, free item or staff meal', 'خصم أو مجاني أو وجبة موظف')}</button>`}${discPanel}
+      ${t.app ? `<div class="notice info">${icon('send', 16)} ${L('Paid in the', 'مدفوع في تطبيق')} ${esc(nm(t.app.name))} ${L('app', '')}${t.app.rate ? ` · ${L('commission', 'العمولة')} ${Math.round(t.app.rate * 100)}%${v.cost ? ' = ' + esc(t.fee) : ''}` : ''}</div>`
+        : `<div class="seg" role="group" style="width:100%">${['Cash', 'Card', 'Wallet'].map(p => `<button style="flex:1" data-act="pay" data-arg="${p}" aria-pressed="${S.pay === p}">${esc(payLabel(p))}</button>`).join('')}</div>
+      <label class="field" style="flex-direction:row;align-items:center;gap:10px">${L('Tip (for the staff)', 'إكرامية (للعاملين)')}<input class="input" style="max-width:110px" type="number" min="0" inputmode="decimal" data-bind="tip" value="${esc(S.tip)}" placeholder="0"></label>`}
+      <button class="btn btn-primary btn-block btn-lg" data-act="checkout" ${S.cart.length && sh ? '' : 'disabled'}>${icon('check', 20, 2.4)} ${sh ? L('Complete sale', 'إتمام البيع') : L('Open a shift first', 'افتح وردية أولًا')}</button>
+      <p class="tiny" style="margin:0">${L('The sale deducts each ingredient by the approved recipe (with the extras), saves its cost with the order, prints a receipt and sends food to the kitchen and drinks to the bar.', 'البيع يخصم كل مكون حسب الوصفة المعتمدة (مع الإضافات)، ويحفظ التكلفة مع الطلب، ويطبع إيصالًا ويرسل الطعام للمطبخ والمشروبات للبار.')}</p></section></div>
+  ${boss && v.shifts.length ? `<section class="card flush"><div class="card-h"><h2>${icon('wallet', 18)} ${L('Till shifts', 'ورديات الدرج')}</h2><span class="tiny">${L('Every count is kept. Shortages are shown to the owner.', 'كل عدّ محفوظ. العجز يظهر للمالك.')}</span></div><div class="table-wrap"><table class="t rt">
+    <thead><tr><th>${L('Shift', 'الوردية')}</th><th>${L('When', 'متى')}</th><th class="num">${L('Should hold', 'المتوقع')}</th><th class="num">${L('Counted', 'المعدود')}</th><th>${L('Result', 'النتيجة')}</th></tr></thead>
+    <tbody>${v.shifts.map(x => `<tr><td class="lead"><span class="cell-main">${esc(x.id)}</span> <span class="cell-sub">· ${esc(x.who)}</span></td><td data-label="${L('When', 'متى')}">${esc(x.when)}</td><td class="num" data-label="${L('Should hold', 'المتوقع')}">${esc(x.expected)}</td><td class="num" data-label="${L('Counted', 'المعدود')}">${esc(x.counted)}</td><td data-label="${L('Result', 'النتيجة')}"><span class="status ${x.diff < 0 ? 'out' : x.diff > 0 ? 'low' : 'ok'}">${esc(x.diffL)}</span></td></tr>`).join('')}</tbody></table></div></section>` : ''}`;
 }
 
 /* The printed QR holds the plain link; links opened from the cafe screen add demo=1, which shows a way back. */
@@ -273,15 +332,40 @@ function orders(v) {
 }
 
 function barista(v) {
+  const L = (en, ar) => esc(T(en, ar)), st = S.station || (S.role === 'Chef' ? 'kitchen' : S.role === 'Barista' ? 'bar' : 'all');
   const cols = [['new', T('New', 'جديد'), T('Start', 'ابدأ'), 'preparing'], ['preparing', T('Preparing', 'قيد التحضير'), T('Ready', 'جاهز'), 'ready'], ['ready', T('Ready for pickup', 'جاهز للاستلام'), T('Picked up', 'تم الاستلام'), 'collected']];
-  return `<div class="board">${cols.map(([k, label, btn, next]) => { const list = v.tickets.filter(t => t.status === k); return `
+  const mine = t => st === 'all' ? t.items : t.items.filter(i => i.st === st);
+  const stLabel = { bar: T('Bar', 'البار'), kitchen: T('Kitchen', 'المطبخ') };
+  return `<div class="seg" role="group" aria-label="${L('Station', 'المحطة')}">${[['all', T('All stations', 'كل المحطات')], ['bar', T('Bar (drinks)', 'البار (مشروبات)')], ['kitchen', T('Kitchen (food)', 'المطبخ (طعام)')]].map(([k, l]) => `<button data-act="station" data-arg="${k}" aria-pressed="${st === k}">${esc(l)}</button>`).join('')}</div>
+  <div class="board">${cols.map(([k, label, btn, next]) => { const list = v.tickets.filter(t => t.status === k && mine(t).length); return `
     <section class="col ${k}"><div class="col-h"><span>${esc(label)}</span><span class="n">${list.length}</span></div>
-    ${list.length ? list.map(t => `<div class="ticket"><div class="ticket-h"><b>${esc(t.no)}</b><span class="age ${t.mins >= 6 && k !== 'ready' ? 'hot' : ''}">${t.mins} ${esc(T('min', 'د'))}</span></div>
-      <span class="src-chip ${t.table ? 'table' : ''}">${icon(t.table ? 'qr' : 'pos', 13)} ${esc(t.src)}</span>
-      <ul>${t.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>
-      <button class="btn btn-sm ${k === 'ready' ? 'btn-outline' : 'btn-primary'}" data-act="bar" data-arg="${esc(t.no)}|${next}">${esc(btn)}</button></div>`).join('')
-      : `<div class="col-empty">${esc(T('Nothing here', 'لا شيء هنا'))}</div>`}</section>`; }).join('')}</div>
-  <p class="tiny" style="margin:0">${esc(T('The barista sees drinks only, no prices or costs. A sound plays when a new order arrives.', 'الباريستا يرى المشروبات فقط دون أسعار أو تكاليف. يصدر صوت عند وصول طلب جديد.'))}</p>`;
+    ${list.length ? list.map(t => { const own = mine(t), other = t.items.length - own.length; return `<div class="ticket"><div class="ticket-h"><b>${esc(t.no)}</b><span class="age ${t.mins >= 6 && k !== 'ready' ? 'hot' : ''}">${t.mins} ${L('min', 'د')}</span></div>
+      <span class="src-chip ${t.table ? 'table' : ''}">${icon(t.table ? 'qr' : t.app ? 'send' : 'pos', 13)} ${esc(t.src)}</span>
+      <ul>${own.map(i => `<li>${st === 'all' ? `<span class="tiny">${esc(stLabel[i.st])} · </span>` : ''}${esc(i.label)}</li>`).join('')}</ul>
+      ${other ? `<div class="tiny">+ ${other} ${st === 'bar' ? L('item(s) from the kitchen', 'صنف من المطبخ') : L('drink(s) from the bar', 'مشروب من البار')}</div>` : ''}
+      <button class="btn btn-sm ${k === 'ready' ? 'btn-outline' : 'btn-primary'}" data-act="bar" data-arg="${esc(t.no)}|${next}">${esc(btn)}</button></div>`; }).join('')
+      : `<div class="col-empty">${L('Nothing here', 'لا شيء هنا')}</div>`}</section>`; }).join('')}</div>
+  <p class="tiny" style="margin:0">${L('Each station sees only its own items, with no prices or costs. A sound plays when a new order arrives.', 'كل محطة ترى أصنافها فقط دون أسعار أو تكاليف. يصدر صوت عند وصول طلب جديد.')}</p>
+  ${devPanel(st)}`;
+}
+/* "Used more than the recipe": the bar and kitchen say so honestly; the manager accepts or not. */
+function devPanel(st) {
+  const L = (en, ar) => esc(T(en, ar)), boss = S.role === 'Owner' || S.role === 'Manager', ids = st === 'all' ? STATION_ING.bar.concat(STATION_ING.kitchen) : STATION_ING[st];
+  const dvIng = ids.includes(S.dvIng) ? S.dvIng : ids[0], t0 = dayStart(Date.now());
+  const list = (S.d.devs || []).filter(x => x.ts >= t0 && (boss || x.user === S.role) && (st === 'all' || ids.includes(x.ing)));
+  return `<div class="row">
+    <section class="card stack" style="flex:1 1 340px"><h2 style="font-size:16px;display:flex;gap:8px;align-items:center">${icon('flame', 18)} ${L('Used more than the recipe?', 'استخدمت أكثر من الوصفة؟')}</h2>
+      <p class="tiny" style="margin:0">${L('Say it here: the stock stays right and nobody is blamed later for a gap they can explain now.', 'سجّلها هنا: يبقى المخزون صحيحًا ولا يُلام أحد لاحقًا على فرق يمكنه تفسيره الآن.')}</p>
+      <div class="chips">${ids.map(id => `<button class="chip" data-act="dvPick" data-arg="${id}" aria-pressed="${dvIng === id}">${esc(nm(ing(id).name))}</button>`).join('')}</div>
+      <div class="row" style="gap:10px;align-items:flex-end"><label class="field" style="flex:0 1 130px">${L('Extra amount', 'الكمية الإضافية')} (${esc(unitLabel(dvIng))})<input class="input" type="number" min="0" inputmode="decimal" data-bind="dvQty" value="${esc(S.dvQty)}"></label>
+        <label class="field" style="flex:1 1 180px">${L('Why', 'السبب')}<select class="select" data-bind="dvReason">${Object.keys(DEV_REASONS).map(k => `<option value="${k}" ${S.dvReason === k ? 'selected' : ''}>${esc(nm(DEV_REASONS[k]))}</option>`).join('')}</select></label>
+        <label class="field" style="flex:0 1 130px">${L('Order (optional)', 'الطلب (اختياري)')}<select class="select" data-bind="dvRef"><option value="">—</option>${S.d.tickets.map(t => `<option value="${esc(t.no)}" ${S.dvRef === t.no ? 'selected' : ''}>${esc(t.no)}</option>`).join('')}</select></label></div>
+      <div><button class="btn btn-warn" data-act="addDev" data-arg="${dvIng}">${L('Record it', 'سجّلها')}</button></div></section>
+    <section class="card flush" style="flex:1 1 340px"><div class="card-h"><h2>${L('Today\'s recipe deviations', 'انحرافات الوصفة اليوم')}</h2></div>
+      ${list.length ? `<div class="table-wrap"><table class="t rt"><tbody>${list.map(x => `<tr><td class="lead"><span class="cell-main">${esc(qf(x.qty, ing(x.ing).unit) + ' ' + nm(ing(x.ing).name))}</span><div class="cell-sub">${esc(x.time)} · ${esc(userName(x.user))}${x.ref ? ' · ' + esc(x.ref) : ''} · ${esc(nm(DEV_REASONS[x.reason]))}</div></td>
+        <td style="text-align:end">${x.status === 'pending' && boss ? `<span style="display:inline-flex;gap:6px"><button class="btn btn-sm btn-primary" data-act="decideDev" data-arg="${x.id}|1">${L('Accept', 'قبول')}</button><button class="btn btn-sm btn-outline" data-act="decideDev" data-arg="${x.id}|0">${L('Not OK', 'غير مقبول')}</button></span>`
+          : `<span class="status ${x.status === 'ok' ? 'ok' : x.status === 'no' ? 'out' : 'low'}">${esc(nm(DEV_STATUS[x.status]))}</span>`}</td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="empty">${L('None today.', 'لا يوجد اليوم.')}</div>`}</section></div>`;
 }
 
 function inventory(v) {
@@ -370,11 +454,18 @@ function purchasing(v) {
       <p class="tiny" style="margin:0">${L('Receiving converts packs to stock units, raises stock and updates average cost. The money goes into inventory value and supplier payables; it becomes a cost only when ingredients are sold or wasted.', 'الاستلام يحوّل العبوات لوحدات ويرفع المخزون ويحدّث متوسط التكلفة. المبلغ يذهب لقيمة المخزون ومستحقات المورد؛ ويصبح تكلفة فقط عند البيع أو الهالك.')}</p></div></section>
   <section class="card stack"><h2 style="font-size:16px;display:flex;gap:8px;align-items:center">${icon('receipt', 18)} ${L('Supplier invoices', 'فواتير الموردين')}</h2>
     ${v.invoices.length ? v.invoices.map(i => `<div class="row" style="align-items:center;gap:12px;padding:12px;border:1px solid var(--border);border-radius:14px"><div style="flex:1 1 220px"><b>${i.no}</b> <span class="muted">· ${esc(i.supplier)} · ${esc(i.total)}</span></div>
-      <span class="status ${i.paid ? 'ok' : 'low'}">${i.paid ? L('Paid', 'مدفوعة') : L('Unpaid', 'غير مدفوعة')}</span>${i.paid ? '' : `<button class="btn btn-sm btn-outline" data-act="payInvoice" data-arg="${i.ix}" ${v.owner ? '' : 'disabled'}>${L('Mark paid', 'تسجيل الدفع')}</button>`}</div>`).join('')
+      ${i.due && !i.paid ? `<span class="tiny">${L('due', 'تستحق')} ${esc(i.due)}</span>` : ''}<span class="status ${i.paid ? 'ok' : i.late ? 'out' : 'low'}">${i.paid ? L('Paid', 'مدفوعة') : i.late ? L('Late', 'متأخرة') : L('Unpaid', 'غير مدفوعة')}</span>${i.paid || perm(S.d, S.role, 'payInv') !== 'yes' ? '' : `<button class="btn btn-sm btn-outline" data-act="payInvoice" data-arg="${i.ix}">${L('Mark paid', 'تسجيل الدفع')}</button>`}</div>`).join('')
       : `<div class="empty"><div class="empty-ic">${icon('receipt', 26)}</div>${L('No invoices yet. Receive PO-0007 to create one.', 'لا توجد فواتير. استلم PO-0007 لإنشاء واحدة.')}</div>`}</section>
   <section class="card flush"><div class="card-h"><h2>${icon('user', 18)} ${L('Suppliers', 'الموردون')}</h2></div><div class="table-wrap"><table class="t rt">
     <thead><tr><th>${L('Supplier', 'المورد')}</th><th>${L('Supplies', 'يورّد')}</th><th>${L('Delivery time', 'مدة التوريد')}</th><th>${L('Payment terms', 'شروط الدفع')}</th><th>${L('Phone', 'الهاتف')}</th></tr></thead>
-    <tbody>${v.suppliers.map(s => `<tr><td class="lead cell-main">${esc(s.name)}</td><td data-label="${L('Supplies', 'يورّد')}">${esc(s.items)}</td><td data-label="${L('Delivery time', 'مدة التوريد')}">${esc(s.lead)}</td><td data-label="${L('Payment terms', 'شروط الدفع')}">${esc(s.terms)}</td><td data-label="${L('Phone', 'الهاتف')}" dir="ltr">${esc(s.phone)}</td></tr>`).join('')}</tbody></table></div></section>
+    <tbody>${v.suppliers.map(s => `<tr><td class="lead cell-main">${esc(s.name)}</td><td data-label="${L('Supplies', 'يورّد')}">${esc(s.items)}</td><td data-label="${L('Delivery time', 'مدة التوريد')}">${esc(s.lead)}</td><td data-label="${L('Payment terms', 'شروط الدفع')}">${esc(s.terms)}</td><td data-label="${L('Phone', 'الهاتف')}" dir="ltr">${esc(s.phone || '—')}</td></tr>`).join('')}</tbody></table></div>
+    ${S.role === 'Owner' || S.role === 'Manager' ? `<div class="stack" style="padding:var(--pad);border-top:1px solid var(--border)"><b>${L('Add a supplier', 'إضافة مورد')}</b>
+      <div class="row" style="gap:10px;align-items:flex-end"><label class="field" style="flex:2 1 180px">${L('Name', 'الاسم')}<input class="input" data-bind="sName" value="${esc(S.sName)}" placeholder="${L('e.g. Cairo Bakery', 'مثال: مخبز القاهرة')}"></label>
+        <label class="field" style="flex:1 1 150px">${L('Phone', 'الهاتف')}<input class="input" type="tel" dir="ltr" data-bind="sPhone" value="${esc(S.sPhone)}" placeholder="+20 1…"></label>
+        <label class="field" style="flex:2 1 180px">${L('Supplies', 'يورّد')}<input class="input" data-bind="sItems" value="${esc(S.sItems)}" placeholder="${L('e.g. bread, croissants', 'مثال: خبز، كرواسون')}"></label>
+        <label class="field" style="flex:0 1 110px">${L('Pay within (days)', 'الدفع خلال (يوم)')}<input class="input" type="number" min="0" inputmode="numeric" data-bind="sDays" value="${esc(S.sDays)}"></label>
+        <label class="field" style="flex:0 1 110px">${L('Delivery (days)', 'التوريد (يوم)')}<input class="input" type="number" min="1" inputmode="numeric" data-bind="sLead" value="${esc(S.sLead)}"></label>
+        <button class="btn btn-primary" data-act="addSupplier">${icon('plus', 18, 2.2)} ${L('Add', 'إضافة')}</button></div></div>` : ''}</section>
   <section class="card flush"><div class="card-h"><h2>${icon('trend', 18)} ${L('Price history', 'سجل الأسعار')}</h2><span class="tiny">${L('Every delivery records the price paid, so rises are spotted early.', 'كل توريد يسجّل السعر المدفوع لاكتشاف الزيادات مبكرًا.')}</span></div><div class="table-wrap"><table class="t rt">
     <thead><tr><th>${L('Item', 'الصنف')}</th><th>${L('Supplier', 'المورد')}</th><th>${L('Prices paid (oldest → newest)', 'الأسعار المدفوعة (الأقدم ← الأحدث)')}</th><th class="num">${L('Change', 'التغير')}</th></tr></thead>
     <tbody>${v.priceRows.map(p => `<tr><td class="lead cell-main">${esc(p.name)}</td><td data-label="${L('Supplier', 'المورد')}">${esc(p.sup)}</td><td data-label="${L('Prices', 'الأسعار')}" class="small">${p.points.map(x => `${esc(x.date)}: <b>${esc(x.price)}</b>`).join(' → ')}</td>
@@ -393,7 +484,7 @@ function reports(v) {
   return `
   <div class="toolbar no-print"><div class="seg" role="group">${[[1, T('Today', 'اليوم')], [7, T('Last 7 days', 'آخر 7 أيام')], [30, T('Last 30 days', 'آخر 30 يومًا')]].map(([n, l]) => `<button data-act="range" data-arg="${n}" aria-pressed="${S.range === n}">${esc(l)}</button>`).join('')}</div>
     <div style="display:flex;gap:8px"><button class="btn btn-sm btn-outline" data-act="exportCsv">${icon('file', 16)} ${L('Excel (CSV)', 'إكسل (CSV)')}</button><button class="btn btn-sm btn-outline" data-act="printReport">${icon('print', 16)} ${L('PDF / Print', 'PDF / طباعة')}</button></div></div>
-  <div class="kpi-row">${[[T('Net revenue', 'صافي الإيرادات'), money(R.net), ''], [T('Gross profit', 'إجمالي الربح'), money(R.gp), 'good'], [T('Net profit', 'صافي الربح'), money(R.np), R.np >= 0 ? 'good' : 'bad'], [T('Orders', 'الطلبات'), fmt(R.orders), '']]
+  <div class="kpi-row">${[[T('Net revenue', 'صافي الإيرادات'), money(R.net), ''], [T('Gross profit', 'إجمالي الربح'), money(R.gp), 'good'], [T('Operating profit', 'ربح التشغيل'), money(R.np), R.np >= 0 ? 'good' : 'bad'], [T('Orders', 'الطلبات'), fmt(R.orders), '']]
     .map(([l, val, tone]) => `<div class="card kpi"><div class="kpi-label">${esc(l)} · ${esc(v.rangeName)}</div><div class="kpi-value ${tone ? 'tone-' + tone : ''}">${esc(val)}</div></div>`).join('')}</div>
   ${chart}
   <div class="row">
@@ -410,7 +501,7 @@ function reports(v) {
 
 function admin(v) {
   const L = (en, ar) => esc(T(en, ar));
-  const tabs = [['offers', T('Offers', 'العروض'), 'percent'], ['exp', T('Expenses', 'المصروفات'), 'wallet'], ['br', T('Branches', 'الفروع'), 'branch'], ['users', T('Staff & permissions', 'العاملون والصلاحيات'), 'user'], ['log', T('Activity log', 'سجل النشاط'), 'clock']];
+  const tabs = [['offers', T('Offers', 'العروض'), 'percent'], ['exp', T('Expenses', 'المصروفات'), 'wallet'], ['br', T('Branches', 'الفروع'), 'branch'], ['log', T('Activity log', 'سجل النشاط'), 'clock']];
   let body = '';
   if (S.adminTab === 'offers') { const F = v.offerForm, unitWord = F.type === 'pct' ? '%' : T('EGP', 'ج.م');
     body = `<section class="card stack"><div class="card-h" style="margin:0"><h2>${icon('percent', 18)} ${L('New offer', 'عرض جديد')}</h2><span class="tiny">${L('Only the owner can start or stop offers', 'المالك فقط يبدأ أو يوقف العروض')}</span></div>
@@ -447,14 +538,6 @@ function admin(v) {
       <p class="tiny" style="margin:0">${L('A transfer moves stock at its average cost: one branch goes down, the other goes up, with no profit or loss.', 'التحويل ينقل المخزون بمتوسط تكلفته: فرع ينقص والآخر يزيد دون ربح أو خسارة.')}</p></section>
     <section class="card flush"><div class="card-h"><h2>${L('Stock by branch', 'المخزون حسب الفرع')}</h2></div><div class="table-wrap"><table class="t rt"><thead><tr><th>${L('Item', 'الصنف')}</th><th class="num">${L('Downtown', 'وسط البلد')}</th><th class="num">${L('Maadi', 'المعادي')}</th></tr></thead>
       <tbody>${v.maadi.map(r => `<tr><td class="lead cell-main">${esc(r.name)}</td><td class="num" data-label="${L('Downtown', 'وسط البلد')}">${esc(r.here)}</td><td class="num" data-label="${L('Maadi', 'المعادي')}">${esc(r.there)}</td></tr>`).join('')}</tbody></table></div></section>`;
-  else if (S.adminTab === 'users') { const roles = ['Owner', 'Manager', 'Cashier', 'Barista']; const scr = SCREENS();
-    body = `<section class="card flush"><div class="card-h"><h2>${L('Staff', 'العاملون')}</h2></div><div class="table-wrap"><table class="t rt"><thead><tr><th>${L('Name', 'الاسم')}</th><th>${L('Role', 'الدور')}</th><th>${L('Sign-in', 'الدخول')}</th></tr></thead>
-      <tbody>${roles.map(r => `<tr><td class="lead"><div class="item-cell">${avatar(USERS[r].name.en, 'var(--grad)')}<span class="cell-main">${esc(nm(USERS[r].name))}</span></div></td><td data-label="${L('Role', 'الدور')}">${esc(nm(USERS[r].role))}</td><td data-label="${L('Sign-in', 'الدخول')}">${L('Phone + PIN', 'الهاتف + رمز سري')}</td></tr>`).join('')}</tbody></table></div></section>
-    <section class="card flush"><div class="card-h"><h2>${L('What each role can open', 'ما يمكن لكل دور فتحه')}</h2><span class="tiny">${L('Switch "Signed in as" at the top to see each view.', 'غيّر "الدخول باسم" في الأعلى لرؤية كل عرض.')}</span></div><div class="table-wrap"><table class="t">
-      <thead><tr><th>${L('Screen', 'الشاشة')}</th>${roles.map(r => `<th class="c">${esc(nm(USERS[r].role))}</th>`).join('')}</tr></thead>
-      <tbody>${scr.map(([k, title]) => `<tr><td class="cell-main">${esc(title)}</td>${roles.map(r => `<td class="c">${can(r, k) ? '<span class="yes">✓</span>' : '<span class="no">—</span>'}</td>`).join('')}</tr>`).join('')}
-        <tr><td class="cell-main">${L('See costs and profit', 'رؤية التكاليف والربح')}</td>${roles.map(r => `<td class="c">${r === 'Owner' ? '<span class="yes">✓</span>' : r === 'Manager' ? `<span class="small">${L('costs only', 'التكاليف فقط')}</span>` : '<span class="no">—</span>'}</td>`).join('')}</tr>
-        <tr><td class="cell-main">${L('Approve recipes', 'اعتماد الوصفات')}</td>${roles.map(r => `<td class="c">${r === 'Owner' ? '<span class="yes">✓</span>' : r === 'Manager' ? `<span class="small">${L('propose', 'اقتراح')}</span>` : '<span class="no">—</span>'}</td>`).join('')}</tr></tbody></table></div></section>`; }
   else body = `<section class="card flush"><div class="card-h"><h2>${L('Activity log', 'سجل النشاط')}</h2><span class="tiny">${L('Every action is recorded with who did it and when. Nobody can edit or delete it.', 'كل إجراء يُسجَّل بمن قام به ومتى. لا أحد يستطيع تعديله أو حذفه.')}</span></div>
     <div class="table-wrap"><table class="t rt"><thead><tr><th>${L('Time', 'الوقت')}</th><th>${L('Who', 'من')}</th><th>${L('What happened', 'ما حدث')}</th></tr></thead>
     <tbody>${v.audit.map(a => `<tr><td data-label="${L('Time', 'الوقت')}">${a.time}</td><td class="lead"><div class="item-cell">${avatar(USERS[a.role] ? USERS[a.role].name.en : a.user, 'var(--grad)')}<span class="cell-main">${esc(a.user)}</span></div></td><td data-label="${L('What happened', 'ما حدث')}">${esc(a.text)}</td></tr>`).join('')}</tbody></table></div></section>`;
@@ -465,15 +548,23 @@ function admin(v) {
 function receiptModal() {
   const o = S.d.orders.find(x => x.no === S.receipt); if (!o) return '';
   const L = (en, ar) => esc(T(en, ar));
-  return `<div class="overlay" data-act="closeReceipt"><div class="modal" role="dialog" aria-label="${L('Receipt', 'الإيصال')}" onclick="event.stopPropagation()">
+  return `<div class="overlay" data-act="closeReceipt"><div class="modal" role="dialog" aria-label="${L('Receipt', 'الإيصال')}">
     <div class="receipt"><div class="c big">BrewLedger</div><div class="c">${L('Downtown branch', 'فرع وسط البلد')}</div><div class="c">${esc(fmtDate(o.ts || Date.now()))} · ${o.time}</div><hr>
       <div class="ln"><b>${L('Order', 'طلب')} ${o.no}</b><span>${esc(srcLabel(o.src))}</span></div><hr>
-      ${o.lines.map(l => `<div class="ln"><span>${esc(itemLabel(l))}</span><span>${esc(money(l.discount ? l.list * l.count : l.revenue))}</span></div>${l.discount ? `<div class="ln"><span>&nbsp;&nbsp;${L('Offer', 'عرض')} ${esc(l.offer)}</span><span>−${esc(money(l.discount))}</span></div>` : ''}`).join('')}<hr>
-      ${o.discount ? `<div class="ln"><span>${L('You saved', 'وفّرت')}</span><span>${esc(money(o.discount))}</span></div>` : ''}
+      ${o.lines.map(l => `<div class="ln"><span>${esc(itemLabel(l))}</span><span>${esc(money(l.discount ? l.list * l.count : l.pre != null ? l.pre : l.revenue))}</span></div>${l.discount ? `<div class="ln"><span>&nbsp;&nbsp;${L('Offer', 'عرض')} ${esc(l.offer)}</span><span>−${esc(money(l.discount))}</span></div>` : ''}`).join('')}<hr>
+      ${o.mdisc ? `<div class="ln"><span>${esc(o.mdisc.kind === 'pct' ? o.mdisc.value + T('% discount', '% خصم') : o.mdisc.kind === 'free' ? T('On the house', 'ضيافة') : T('Staff meal', 'وجبة موظف'))}</span><span>−${esc(money(o.mdisc.amount))}</span></div>` : ''}
+      ${o.discount || o.mdisc ? `<div class="ln"><span>${L('You saved', 'وفّرت')}</span><span>${esc(money((o.discount || 0) + (o.mdisc ? o.mdisc.amount : 0)))}</span></div>` : ''}
       <div class="ln tot"><span>${L('Total', 'الإجمالي')}</span><span>${esc(money(o.revenue))}</span></div>
-      <div class="ln"><span>${L('Paid by', 'طريقة الدفع')}</span><span>${esc(T(o.pay, { Cash: 'نقدًا', Card: 'بطاقة', Wallet: 'محفظة' }[o.pay]))}</span></div>
+      ${o.tip ? `<div class="ln"><span>${L('Tip for the staff', 'إكرامية للعاملين')}</span><span>${esc(money(o.tip))}</span></div>` : ''}
+      <div class="ln"><span>${L('Paid by', 'طريقة الدفع')}</span><span>${esc(payLabel(o.pay))}</span></div>
+      ${o.status !== 'done' ? `<div class="c"><b>${L('REFUNDED', 'مسترد')}</b></div>` : ''}
       <div class="ln"><span>${L('Served by', 'الكاشير')}</span><span>${esc(userName(o.user))}</span></div><hr>
-      <div class="c">${L('Prices include VAT (rate to be set by the owner)', 'الأسعار شاملة الضريبة (يحددها المالك)')}</div><div class="c">${L('Thank you!', 'شكرًا لزيارتكم!')}</div></div>
+      ${(() => { const e = eReceipt(o); return `<div class="ln"><span>${L('Before VAT', 'قبل الضريبة')}</span><span>${esc(money(e.before))}</span></div><div class="ln"><span>${L('VAT 14% (included)', 'ضريبة القيمة المضافة 14% (مشمولة)')}</span><span>${esc(money(e.vat))}</span></div><hr>
+      <div class="c">${L('Electronic receipt', 'إيصال إلكتروني')} · ${esc(e.id)}</div><div class="c erc-qr">${QR.svg(e.url, 'qr erc')}</div><div class="c tiny">${L('Scan to check it on the Tax Authority site (demo number)', 'امسح للتحقق على موقع مصلحة الضرائب (رقم تجريبي)')}</div>`; })()}<div class="c">${L('Thank you!', 'شكرًا لزيارتكم!')}</div></div>
+    ${o.status === 'done' && can(S.role, 'pos') && perm(S.d, S.role, 'refund') !== 'no' ? `<div class="stack no-print" style="gap:8px;padding:12px;border:1px solid var(--border);border-radius:14px"><b>${L('Refund this order', 'استرداد هذا الطلب')}</b>
+      <label class="field">${L('Reason', 'السبب')}<select class="select" data-bind="rfReason">${Object.keys(RFREASONS).map(k => `<option value="${k}" ${S.rfReason === k ? 'selected' : ''}>${esc(nm(RFREASONS[k]))}</option>`).join('')}</select></label>
+      ${perm(S.d, S.role, 'refund') === 'yes' ? '' : `<label class="field">${L('Manager PIN', 'رمز المدير')} <span class="tiny">(${L('demo PIN', 'رمز العرض')} ${MGR_PIN})</span><input class="input" type="password" inputmode="numeric" autocomplete="off" data-bind="pin" value="${esc(S.pin)}"></label>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-outline" data-act="refundPin" data-arg="${o.no}|0">${L('Refund · not made', 'استرداد · لم يُحضَّر')}</button><button class="btn btn-sm btn-outline" data-act="refundPin" data-arg="${o.no}|1">${L('Refund · already made', 'استرداد · تم تحضيره')}</button></div></div>` : ''}
     <div style="display:flex;gap:8px"><button class="btn btn-primary" style="flex:1" data-act="printReceipt">${icon('print', 18)} ${L('Print', 'طباعة')}</button><button class="btn btn-outline" style="flex:1" data-act="closeReceipt">${L('Close', 'إغلاق')}</button></div>
   </div></div>`;
 }
@@ -502,8 +593,8 @@ function render() {
   if (!screens.some(s => s[0] === S.screen)) S.screen = screens[0][0];
   const scr = screens.find(s => s[0] === S.screen);
   const entering = shownScreen !== S.screen; S._entering = entering; shownScreen = S.screen;
-  const views = { dash: dashboard, pos, orders, bar: barista, inv: inventory, rec: recipes, pur: purchasing, rep: reports, admin };
-  const badge = k => k === 'dash' && v.alertCount ? v.alertCount : k === 'orders' && v.qwait.length ? v.qwait.length : k === 'bar' ? v.tickets.filter(t => t.status === 'new').length || 0 : 0;
+  const views = { dash: dashboard, pos, orders, bar: barista, inv: inventory, rec: recipes, pur: purchasing, acct: accounting, rep: reports, aud: audit, risk: riskScreen, insights: insightsScreen, cust: customersScreen, money: myMoney, staff: staffScreen, admin };
+  const badge = k => k === 'risk' ? riskCases(S.d).open.length : k === 'dash' && v.alertCount ? v.alertCount : k === 'orders' && v.qwait.length ? v.qwait.length : k === 'bar' ? v.tickets.filter(t => t.status === 'new').length || 0 : 0;
   const tabs = screens.length > 5 ? screens.slice(0, 4) : screens, rest = screens.length > 5 ? screens.slice(4) : [];
   const focus = captureFocus();
   document.getElementById('app').innerHTML = `
@@ -526,7 +617,7 @@ function render() {
       </header>
       <div class="content ${entering ? 'enter' : ''}">
         ${S.toast ? `<div class="toast ${S.toastTone}" role="status"><div class="toast-ic">${icon(S.toastTone === 'warn' ? 'warn' : 'check', 18)}</div><div class="toast-body">${esc(S.toast)}</div><button class="icon-btn" style="width:32px;height:32px;border:0" data-act="closeToast" aria-label="${esc(T('Dismiss', 'إغلاق'))}">${icon('close', 16)}</button></div>` : ''}
-        ${views[S.screen](v)}
+        ${views[S.screen](v)}${typeof SCREEN_EXTRA !== 'undefined' && SCREEN_EXTRA[S.screen] ? SCREEN_EXTRA[S.screen](v) : ''}
       </div>
     </div>
     <nav class="tabbar">${tabs.map(([k, , short]) => `<button class="tab" data-act="go" data-arg="${k}" ${S.screen === k ? 'aria-current="page"' : ''}>${icon(k, 22)}<span>${esc(short)}</span>${badge(k) ? `<span class="badge">${badge(k)}</span>` : ''}</button>`).join('')}
@@ -587,17 +678,19 @@ function renderCustomer() {
     body = `${head}
       <section class="cust-hero"><h1>${L('What would you like?', 'ماذا تحب أن تطلب؟')}</h1><p>${L('Order from your phone, then pay at the cashier. No app needed.', 'اطلب من هاتفك ثم ادفع عند الكاشير. بدون تطبيق.')}</p></section>
       <label class="toggle"><input type="checkbox" data-act="toggleOat" ${S.oat ? 'checked' : ''}><span><b>${L('Oat milk', 'حليب الشوفان')}</b> <span class="muted">+${esc(money(10))}</span></span></label>
-      <div class="menu-grid">${PRODUCTS.map(p => { const [bg, ic] = ART[p.id], n = S.cart.filter(c => c.pid === p.id).reduce((a, c) => a + c.count, 0); return `<button class="menu-item" data-act="add" data-arg="${p.id}">
+      <div class="field">${L('Add to the next item', 'أضف للصنف التالي')}<div class="chips">${Object.keys(EXTRAS).map(k => `<button class="chip" data-act="xs" data-arg="${k}" aria-pressed="${S.xs.includes(k)}">${esc(nm(EXTRAS[k].name))}${EXTRAS[k].price ? ` <span class="cnt">+${EXTRAS[k].price}</span>` : ''}</button>`).join('')}</div></div>
+      <div class="menu-grid">${PRODUCTS.map(p => { const [bg, ic] = ART[p.id], n = S.cart.filter(c => c.pid === p.id).reduce((a, c) => a + c.count, 0); const out = typeof soldOut === 'function' && soldOut(S.d, p.id); return `<button class="menu-item${out ? ' sold' : ''}" data-act="add" data-arg="${p.id}" ${out ? 'disabled' : ''}>${out ? `<span class="offer-tag on-art sold-tag">${esc(T('Finished', 'نفد'))}</span>` : ''}
         ${n ? `<span class="in-cart">${n}</span>` : ''}<span class="menu-art" style="--art:${bg}">${icon(ic, 42, 1.6)}</span><span class="name">${esc(nm(p.name))}</span><span class="meta">${esc(nm(SIZES[p.size]))}</span>
-        ${(() => { const q = pr(p.id, S.oat && p.id !== 'espresso'); return `${q.cut ? `<span class="offer-tag on-art">${esc(offerTag(q.offer))}</span>` : ''}
+        ${(() => { const q = pr(p.id, S.oat && p.st === 'bar' && p.id !== 'espresso'); return `${q.cut ? `<span class="offer-tag on-art">${esc(offerTag(q.offer))}</span>` : ''}
         <span class="foot"><span class="price">${q.cut ? `<s class="was">${esc(money(q.list))}</s> ` : ''}${esc(money(q.unit))}</span><span class="plus">${icon('plus', 18, 2.4)}</span></span>`; })()}</button>`; }).join('')}</div>
       <p class="demo-note">${L('Demonstration menu. In the real app this is the cafe\'s own menu with photos.', 'قائمة تجريبية. في التطبيق الحقيقي تكون قائمة الكافيه بالصور.')}</p>
       ${count ? `<div class="cust-bar"><button class="btn btn-primary btn-lg" data-act="custOpen"><span>${L('View order', 'عرض الطلب')} (${count})</span><span>${esc(money(total))}</span></button></div>` : ''}
       ${S.custOpen && count ? `<div class="overlay" data-act="custClose" style="place-items:end center;padding:0"></div><div class="cust-sheet"><div class="card-h" style="margin:0"><h2>${L('Your order', 'طلبك')} · ${L('Table', 'طاولة')} ${TABLE}</h2><button class="icon-btn" data-act="custClose">${icon('close', 16)}</button></div>
-        ${S.cart.map((c, ix) => `<div class="cart-line"><div class="n">${esc(itemLabel(c))}</div><div class="num" style="font-weight:700">${esc(money(pr(c.pid, c.oat).unit * c.count))}</div><button class="icon-btn" data-act="remove" data-arg="${ix}">${icon('minus', 16)}</button></div>`).join('')}
+        ${S.cart.map((c, ix) => `<div class="cart-line"><div class="n">${esc(itemLabel(c))}</div><div class="num" style="font-weight:700">${esc(money(priceOf(S.d, c.pid, c.oat, null, c.x).unit * c.count))}</div><button class="icon-btn" data-act="remove" data-arg="${ix}">${icon('minus', 16)}</button></div>`).join('')}
         <div class="total"><span>${L('Total', 'الإجمالي')}</span><b>${esc(money(total))}</b></div>
         <button class="btn btn-primary btn-lg btn-block" data-act="custSend">${icon('send', 18, 2.2)} ${L('Send order · pay at the cashier', 'إرسال الطلب · الدفع عند الكاشير')}</button></div>` : ''}`;
   }
+  if (typeof custExtra === 'function') { const ex = (S.toast ? `<section class="card cust-promise">${esc(S.toast)}</section>` : '') + custExtra(st), i = body.indexOf('</section>') + 10; body = body.slice(0, i) + ex + body.slice(i); }
   const tourTip = TOUR && !st ? `<div class="demo-bar">${icon('qr', 16)}<span>${L('Demo: you are the customer at table ', 'عرض تجريبي: أنت العميل على طاولة ')}${TABLE}${L('. Tap drinks, then send the order.', '. اختر المشروبات ثم أرسل الطلب.')}</span></div>` : '';
   const demoBar = tourTip || (params.get('demo') ? `<div class="demo-bar">${icon('qr', 16)}<span>${L('Demo: this is what a customer sees on their phone after scanning the table QR code.', 'عرض تجريبي: هذا ما يراه العميل على هاتفه بعد مسح رمز QR على الطاولة.')}</span><a class="btn btn-sm btn-primary" href="${esc(location.pathname + '?screen=orders')}">${theme.lang === 'ar' ? '→' : '←'} ${L('Back to the cafe screen', 'العودة لشاشة الكافيه')}</a></div>` : '');
   document.getElementById('app').innerHTML = `${demoBar}<div class="cust">${body}</div>`;
@@ -649,11 +742,31 @@ const ACT = {
   mode: m => { theme.mode = m; applyTheme(); render(); },
   accent: a => { theme.accent = a; applyTheme(); render(); },
   toggleOat: () => set({ oat: !S.oat }),
-  add: pid => { const oat = S.oat && pid !== 'espresso'; const cart = S.cart.map(c => ({ ...c })); const f = cart.find(c => c.pid === pid && c.oat === oat); if (f) f.count++; else cart.push({ pid, count: 1, oat }); set({ cart, toast: '' }); },
+  add: pid => { if (typeof soldOut === 'function' && soldOut(S.d, pid)) { S.toast = T('Not available now: an ingredient is finished.', 'غير متاح الآن: أحد المكونات نفد.'); S.toastTone = 'warn'; return render(); } const oat = S.oat && pid !== 'espresso' && prod(pid).st === 'bar', x = extrasOf(prod(pid), S.xs), key = x.slice().sort().join(); const cart = S.cart.map(c => ({ ...c }));
+    const f = cart.find(c => c.pid === pid && c.oat === oat && (c.x || []).slice().sort().join() === key); if (f) f.count++; else cart.push(x.length ? { pid, count: 1, oat, x } : { pid, count: 1, oat }); set({ cart, xs: [], toast: '' }); },
+  xs: k => set({ xs: S.xs.includes(k) ? S.xs.filter(x => x !== k) : S.xs.filter(x => !(k === 'cheese' && x === 'nocheese') && !(k === 'nocheese' && x === 'cheese')).concat(k) }),
+  src: k => set({ src: k }),
+  station: k => set({ station: k }),
+  discOpen: () => set({ discOpen: !S.discOpen, pin: '' }),
+  dKind: k => set({ dKind: k }), dStaff: r => set({ dStaff: r }),
+  clearDisc: () => set({ mdisc: null }),
+  applyDisc: () => { const what = T('discount', 'خصم'), pm = perm(S.d, S.role, S.dKind === 'staff' ? 'staffMeal' : 'disc');
+    if (pm === 'no') return;
+    if (pm === 'pin' && S.pin !== MGR_PIN) { run('pinFail', what); S.pin = ''; S.toast = T('Wrong manager PIN. The attempt was recorded in the activity log.', 'رمز المدير غير صحيح. سُجّلت المحاولة في سجل النشاط.'); S.toastTone = 'warn'; return render(); }
+    const t0 = dayStart(Date.now()), k = S.dKind;
+    if (k === 'staff' && S.d.orders.some(o => o.ts >= t0 && o.mdisc && o.mdisc.kind === 'staff' && o.mdisc.staff === S.dStaff)) { S.toast = userName(S.dStaff) + T(' already had a staff meal today (limit: one per day).', ' حصل على وجبة موظف اليوم (الحد: وجبة واحدة يوميًا).'); S.toastTone = 'warn'; return render(); }
+    if (k === 'free' && S.role !== 'Owner' && cartTotalOf(S.cart, S.d) > freeLeft(S.d)) { S.toast = T('Free items today would go over the daily limit (', 'الأصناف المجانية اليوم ستتجاوز السقف اليومي (') + money((S.d.limits || {}).free || 300) + T('; ', '؛ المتبقي ') + money(freeLeft(S.d)) + T(' left). Only the owner can approve more.', '). المالك فقط يمكنه الموافقة على المزيد.'); S.toastTone = 'warn'; return render(); }
+    set({ mdisc: { kind: k.startsWith('pct') ? 'pct' : k, value: k === 'pct10' ? 10 : k === 'pct20' ? 20 : 0, reason: k === 'staff' ? 'staff' : S.dReason, by: pm === 'yes' ? S.role : 'Manager', staff: k === 'staff' ? S.dStaff : null }, discOpen: false, pin: '' }); },
+  openShift: () => { if (run('openShift') == null) { S.toast = T('Enter the starting cash (0 or more).', 'أدخل المبلغ الافتتاحي (صفر أو أكثر).'); S.toastTone = 'warn'; } render(); },
+  shClose: () => set({ shClosing: !S.shClosing, shCount: '' }),
+  closeShift: () => { if (run('closeShift') == null) { S.toast = T('Enter the cash you counted.', 'أدخل النقد الذي عددته.'); S.toastTone = 'warn'; } else S.shClosing = false; render(); },
+  refundPin: arg => { const [no, made] = arg.split('|'), pm = perm(S.d, S.role, 'refund'); if (pm === 'no') return;
+    if (pm === 'pin' && S.pin !== MGR_PIN) { run('pinFail', T('refund ', 'استرداد ') + no); S.pin = ''; S.toast = T('Wrong manager PIN. The attempt was recorded in the activity log.', 'رمز المدير غير صحيح. سُجّلت المحاولة في سجل النشاط.'); S.toastTone = 'warn'; S.receipt = null; return render(); }
+    run('refund', no, made === '1'); S.pin = ''; S.receipt = null; render(); },
   remove: ix => { const cart = S.cart.map(c => ({ ...c })); cart[ix].count--; set({ cart: cart.filter(c => c.count > 0) }); },
   clearCart: () => set({ cart: [] }),
   pay: p => set({ pay: p }),
-  checkout: () => { if (!S.cart.length) return; run('checkout'); S.cart = []; render(); },
+  checkout: () => { if (!S.cart.length || !S.d.shift) return; if (run('checkout') == null) { S.toast = T('Free items would go over today\'s limit. Only the owner can approve more.', 'الأصناف المجانية ستتجاوز سقف اليوم. المالك فقط يوافق على المزيد.'); S.toastTone = 'warn'; return render(); } Object.assign(S, { cart: [], mdisc: null, tip: '', src: 'counter', xs: [], discOpen: false }); render(); },
   qpay: arg => { const [id, p] = arg.split('|'); run('qpay', id, p); render(); },
   qcancel: id => { run('qcancel', id); render(); },
   qsimulate: () => { run('qsimulate'); render(); },
@@ -665,17 +778,59 @@ const ACT = {
   filter: k => set({ filter: k }),
   wPick: id => set({ wIng: id }),
   cPick: id => set({ cIng: id, cQty: '' }),
-  addWaste: () => { if (run('addWaste') == null) { S.toast = T('Enter a waste quantity above zero.', 'أدخل كمية هالك أكبر من صفر.'); S.toastTone = 'warn'; } render(); },
-  addCount: () => { if (run('addCount') != null) S.cQty = ''; else { S.toast = T('Enter the counted quantity.', 'أدخل الكمية المعدودة.'); S.toastTone = 'warn'; } render(); },
+  addWaste: () => { if (denied('waste')) return; if (run('addWaste') == null) { S.toast = T('Enter a waste quantity above zero.', 'أدخل كمية هالك أكبر من صفر.'); S.toastTone = 'warn'; } render(); },
+  addCount: () => { if (denied('count')) return; if (run('addCount') != null) S.cQty = ''; else { S.toast = T('Enter the counted quantity.', 'أدخل الكمية المعدودة.'); S.toastTone = 'warn'; } render(); },
   recPick: pid => set({ recPid: pid, draft: null }),
   recWhen: w => set({ recWhen: w }),
   saveVersion: () => { if (!S.draft) return; run('saveVersion', S.recWhen); S.draft = null; render(); },
   decide: arg => { const [ok, when] = arg.split('|'); run('decide', ok === '1', when); S.draft = null; render(); },
   scan: code => set({ scan: code, scanPacks: '1' }),
   camera: () => openCamera(),
-  scanReceive: () => { if (run('scanReceive') == null) { S.toast = T('Enter how many packs arrived.', 'أدخل عدد العبوات المستلمة.'); S.toastTone = 'warn'; } else S.scan = ''; render(); },
-  receive: () => { run('receive'); render(); },
-  payInvoice: ix => { run('payInvoice', Number(ix)); render(); },
+  scanReceive: () => { if (denied('receive')) return; if (run('scanReceive') == null) { S.toast = T('Enter how many packs arrived.', 'أدخل عدد العبوات المستلمة.'); S.toastTone = 'warn'; } else S.scan = ''; render(); },
+  receive: () => { if (denied('receive')) return; run('receive'); render(); },
+  payInvoice: ix => { if (denied('payInv')) return; run('payInvoice', Number(ix)); render(); },
+  closeDay: () => { run('closeDay'); render(); },
+  exportJournal: () => exportJournal(), exportAudit: () => exportAudit(),
+  tamper: () => set({ tamper: !S.tamper }),
+  wRole: k => set({ wRole: k }),
+  addStaff: () => { if (run('addStaff') == null) { S.toast = T('Enter a name and a monthly salary.', 'أدخل الاسم والراتب الشهري.'); S.toastTone = 'warn'; } else Object.assign(S, { wName: '', wPhone: '' }); render(); },
+  addSupplier: () => { if (run('addSupplier') == null) { S.toast = T('Enter the supplier name, payment days (0 = cash on delivery) and delivery days.', 'أدخل اسم المورد وأيام الدفع (0 = الدفع عند الاستلام) وأيام التوريد.'); S.toastTone = 'warn'; } else Object.assign(S, { sName: '', sPhone: '', sItems: '' }); render(); },
+  insTab: k => set({ insTab: k }),
+  lvl: k => { localStorage.setItem('bl-lvl', k); set({ lvl: k }); },
+  mTrace: k => set({ mTrace: S.mTrace === k ? null : k, mHelp: null }),
+  mHelp: k => set({ mHelp: S.mHelp === k ? null : k, mTrace: null }),
+  mQ: i => set({ mQ: S.mQ === i ? null : i }),
+  ask: () => set({ askQ: S.askIn.trim() }),
+  askS: q => set({ askQ: q, askIn: q }),
+  signOpen: () => set({ signOpen: true, toast: '' }),
+  custSignIn: () => { const m = run('custSignIn'); if (m == null) { S.toast = T('Check the phone number and the code (demo code 0000).', 'تحقق من رقم الهاتف والكود (الكود التجريبي 0000).'); return render(); } localStorage.setItem('bl-me', S.me); Object.assign(S, { signOpen: false, cCode: '' }); render(); },
+  signOut: () => { localStorage.removeItem('bl-me'); set({ me: null, toast: '' }); },
+  usual: () => { const c = custOf(S.d, S.me); if (c && c.usual) set({ cart: clone(c.usual).map(x => Object.assign({ x: [] }, x)), custOpen: true, toast: '' }); },
+  redeem: id => { run('redeem', id); render(); },
+  vote: pid => { if (run('vote', pid) != null) { localStorage.setItem('bl-voted', pid); S.voted = pid; } render(); },
+  fbStar: n => set({ fbStars: n }),
+  rate: id => { if (run('rate', id) == null) S.toast = T('Tap the stars first.', 'اضغط على النجوم أولًا.'); else Object.assign(S, { fbStars: 0, fbText: '' }); render(); },
+  payOnline: id => { run('qpayOnline', id); render(); },
+  fbReply: arg => { const [id, p] = arg.split('|'); run('fbReply', id, p === '1'); S.fbReply = ''; render(); },
+  winback: () => { run('winback'); render(); },
+  dotw: () => { run('dotw'); render(); },
+  setFinished: id => { run('setFinished', id); render(); },
+  wasteLot: id => { if (denied('waste')) return; run('wasteLot', id); render(); },
+  addReq: () => { if (run('addReq') == null) { S.toast = T('Enter the amount you need.', 'أدخل الكمية المطلوبة.'); S.toastTone = 'warn'; } else Object.assign(S, { rqQty: '', rqNote: '' }); render(); },
+  decideReq: arg => { const [id, ok] = arg.split('|'); run('decideReq', id, ok === '1'); render(); },
+  receivePartial: () => { if (denied('receive')) return; const r = Object.assign({}, S.rcv); PO.forEach(l => { if (r[l.ing] === '' || r[l.ing] == null) r[l.ing] = String(l.packs); }); S.rcv = r;
+    if (run('receivePartial') == null) { S.toast = T('Each amount must be between 0 and what was ordered.', 'كل كمية يجب أن تكون بين 0 والمطلوب.'); S.toastTone = 'warn'; } else S.rcv = {}; render(); },
+  clockIn: () => { run('clockIn'); render(); },
+  clockOut: () => { run('clockOut'); render(); },
+  paKind: k => set({ paKind: k }),
+  addPayAdj: () => { if (run('addPayAdj') == null) { S.toast = T('Enter an amount.', 'أدخل مبلغًا.'); S.toastTone = 'warn'; } else Object.assign(S, { paAmt: '', paNote: '' }); render(); },
+  caseOpen: id => set({ caseOpen: S.caseOpen === id ? null : id, rvNote: '' }),
+  reviewCase: arg => { const i = arg.lastIndexOf('|'); run('reviewCase', arg.slice(0, i), arg.slice(i + 1)); S.caseOpen = null; S.rvNote = ''; render(); },
+  dvPick: id => set({ dvIng: id }),
+  addDev: ing => { S.dvIng = ing; if (run('addDev') == null) { S.toast = T('Enter the extra amount used.', 'أدخل الكمية الإضافية المستخدمة.'); S.toastTone = 'warn'; } else Object.assign(S, { dvQty: '', dvRef: '' }); render(); },
+  decideDev: arg => { const [id, ok] = arg.split('|'); run('decideDev', id, ok === '1'); render(); },
+  setLimit: () => { if (run('setLimit') == null) { S.toast = T('Enter a daily amount (0 or more).', 'أدخل مبلغًا يوميًا (صفر أو أكثر).'); S.toastTone = 'warn'; } else S.limFree = ''; render(); },
+  setPerm: arg => { const [a, r] = arg.split('|'); run('setPerm', a, r); render(); },
   refund: arg => { const [no, made] = arg.split('|'); run('refund', no, made === '1'); render(); },
   range: n => set({ range: Number(n) }),
   exportCsv: () => exportCsv(),
@@ -704,16 +859,21 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) { if (S.themeOpen && !e.target.closest('.popover')) set({ themeOpen: false }); else if (S.moreOpen && !e.target.closest('.sheet')) set({ moreOpen: false }); return; }
   if (b.disabled || b.type === 'checkbox') return;
+  if (b.classList.contains('overlay') && e.target !== b) return; // a click inside the window, not on the dimmed background
+  if (S.role === 'Auditor' && !TABLE && !READ_ONLY_OK.includes(b.dataset.act)) { S.toast = T('Read-only: the auditor can see and export everything but cannot change anything.', 'للقراءة فقط: المراجع يرى ويصدّر كل شيء لكن لا يمكنه تغيير أي شيء.'); S.toastTone = 'warn'; return render(); }
   const fn = ACT[b.dataset.act]; if (fn) fn(b.dataset.arg);
 });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.act === 'toggleOat') return ACT.toggleOat();
   if (t.dataset.bind === 'wReason') return set({ wReason: t.value });
+  if (t.dataset.bind === 'dReason' || t.dataset.bind === 'rfReason' || t.dataset.bind === 'dvReason' || t.dataset.bind === 'dvRef') return set({ [t.dataset.bind]: t.value });
+  if (t.tagName === 'SELECT' && t.dataset.bind && t.dataset.bind !== 'role') return set({ [t.dataset.bind]: t.value });
   if (t.dataset.bind === 'role') { S.role = t.value; theme.role = t.value; applyTheme(); run('login'); S.toast = ''; S.draft = null; shownScreen = null; return render(); }
 });
 document.addEventListener('input', e => {
-  const t = e.target, k = t.dataset.bind; if (!k || k === 'wReason' || k === 'role') return;
+  const t = e.target, k = t.dataset.bind; if (!k || k === 'wReason' || k === 'role' || k === 'dReason' || k === 'rfReason' || k === 'dvReason' || k === 'dvRef' || t.tagName === 'SELECT') return;
+  if (k.startsWith('rcv.')) return set({ rcv: Object.assign({}, S.rcv, { [k.slice(4)]: t.value }) });
   if (k === 'recQty') { const vs = S.d.recipes[S.recPid], base = vs.find(x => x.status === 'pending') || vs.find(x => x.status === 'approved' && x.eff > Date.now()) || latest(S.d, S.recPid);
     const qtys = (S.draft && S.draft.pid === S.recPid) ? S.draft.qtys.slice() : base.lines.map(l => String(l[1])); qtys[Number(t.dataset.arg)] = t.value; return set({ draft: { pid: S.recPid, qtys } }); }
   set({ [k]: t.value });
