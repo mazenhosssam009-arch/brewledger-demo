@@ -734,3 +734,12 @@ a.btn { text-decoration: none; }
 [data-theme="dark"] .live-pill.on { color: #5fd69a; }
 @keyframes livePulse { 0% { box-shadow: 0 0 0 0 rgba(31,164,99,.5); } 70% { box-shadow: 0 0 0 7px rgba(31,164,99,0); } 100% { box-shadow: 0 0 0 0 rgba(31,164,99,0); } }
 @media (max-width: 520px) { .mobile-brand .live-pill { padding-inline: 7px; font-size: 0; gap: 0; } .mobile-brand .live-pill i { margin: 0; } }
+
+/* owner offers */
+.was { color: var(--muted, #8a7b70); font-weight: 600; font-size: .85em; text-decoration-thickness: 1.5px; margin-inline-end: 2px; }
+.offer-tag { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800; white-space: nowrap;
+  background: linear-gradient(135deg, #e5484d, #c2262b); color: #fff; box-shadow: 0 4px 12px rgb(194 38 43 / 25%); }
+.offer-tag.on-art { position: absolute; top: 22px; inset-inline-start: 22px; z-index: 1; }
+.status.muted { background: var(--surface-2, rgba(0,0,0,.06)); color: var(--muted, #8a7b70); }
+@media (max-width: 520px) { .offer-tag.on-art { top: 16px; inset-inline-start: 16px; font-size: 10.5px; padding: 2px 7px; } }
+.menu-item .price .was { display: block; line-height: 1.1; }

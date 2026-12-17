@@ -10,7 +10,7 @@ function loadD() { try { const saved = JSON.parse(localStorage.getItem(STORE)); 
 function defaults() {
   return { d: loadD() || seed(), screen: 'dash', role: 'Owner', cart: [], oat: false, pay: 'Cash', toast: '', toastTone: 'ok',
     q: '', filter: 'all', wIng: 'milk', wQty: '250', wReason: 'spill', cIng: 'beans', cQty: '', recPid: 'caramelM', draft: null, recWhen: 'now',
-    scan: '', scanPacks: '1', range: 1, adminTab: 'exp', eName: '', eAmt: '', eFreq: 'once', tIng: 'beans', tQty: '500',
+    scan: '', scanPacks: '1', range: 1, adminTab: 'offers', ofPid: 'mochaM', ofType: 'pct', ofVal: '20', ofDays: 'week', ofHours: 'all', eName: '', eAmt: '', eFreq: 'once', tIng: 'beans', tQty: '500',
     themeOpen: false, moreOpen: false, receipt: null, custOpen: false, myOrder: sessionStorage.getItem('bl-my-order') || null };
 }
 let S = defaults();
@@ -227,7 +227,7 @@ function dashboard(v) {
 
 function pos(v) {
   const inCart = pid => S.cart.filter(c => c.pid === pid).reduce((a, c) => a + c.count, 0);
-  const cart = S.cart.length ? v.cartLines.map(c => `<div class="cart-line"><div class="n"><span class="qty-pill">${c.count}×</span>${esc(c.name)}</div><div class="num" style="font-weight:700">${esc(c.total)}</div>
+  const cart = S.cart.length ? v.cartLines.map(c => `<div class="cart-line"><div class="n"><span class="qty-pill">${c.count}×</span>${esc(c.name)}</div><div class="num" style="font-weight:700">${c.was ? `<s class="was">${esc(c.was)}</s> ` : ''}${esc(c.total)}</div>
     <button class="icon-btn" data-act="remove" data-arg="${c.ix}" aria-label="${esc(T('Remove one', 'إزالة واحد'))}">${icon('minus', 16)}</button></div>`).join('')
     : `<div class="empty"><div class="empty-ic">${icon('cart', 28)}</div><b style="color:var(--text)">${esc(T('No items yet', 'لا توجد أصناف'))}</b><div>${esc(T('Tap a drink to start an order.', 'اضغط على مشروب لبدء الطلب.'))}</div></div>`;
   return `<div class="pos"><div class="stack">
@@ -235,7 +235,8 @@ function pos(v) {
     <div class="menu-grid">${v.menu.map(m => { const [bg, ic] = ART[m.pid]; const n = inCart(m.pid); return `<button class="menu-item" data-act="add" data-arg="${m.pid}">
       ${n ? `<span class="in-cart">${n}</span>` : ''}<span class="menu-art" style="--art:${bg}">${icon(ic, 46, 1.6)}</span>
       <span class="name">${esc(m.name)}</span><span class="meta">${esc(m.size)} · ${esc(T('recipe', 'وصفة'))} ${m.ver}</span>
-      <span class="foot"><span class="price">${esc(m.price)}</span><span class="plus">${icon('plus', 18, 2.4)}</span></span></button>`; }).join('')}</div></div>
+      ${m.tag ? `<span class="offer-tag on-art">${esc(m.tag)}</span>` : ''}
+      <span class="foot"><span class="price">${m.was ? `<s class="was">${esc(m.was)}</s> ` : ''}${esc(m.price)}</span><span class="plus">${icon('plus', 18, 2.4)}</span></span></button>`; }).join('')}</div></div>
     <section class="card cart"><div class="card-h" style="margin:0"><h2>${icon('receipt', 18)} ${esc(T('Current order', 'الطلب الحالي'))}</h2>${S.cart.length ? `<button class="btn btn-sm btn-outline" data-act="clearCart">${esc(T('Clear', 'مسح'))}</button>` : ''}</div>
       ${cart}<hr class="receipt-sep"><div class="total"><span>${esc(T('Total', 'الإجمالي'))}</span><b>${esc(v.cartTotal)}</b></div>
       <div class="seg" role="group" style="width:100%">${['Cash', 'Card', 'Wallet'].map(p => `<button style="flex:1" data-act="pay" data-arg="${p}" aria-pressed="${S.pay === p}">${esc(T(p, { Cash: 'نقدًا', Card: 'بطاقة', Wallet: 'محفظة' }[p]))}</button>`).join('')}</div>
@@ -409,9 +410,24 @@ function reports(v) {
 
 function admin(v) {
   const L = (en, ar) => esc(T(en, ar));
-  const tabs = [['exp', T('Expenses', 'المصروفات'), 'wallet'], ['br', T('Branches', 'الفروع'), 'branch'], ['users', T('Staff & permissions', 'العاملون والصلاحيات'), 'user'], ['log', T('Activity log', 'سجل النشاط'), 'clock']];
+  const tabs = [['offers', T('Offers', 'العروض'), 'percent'], ['exp', T('Expenses', 'المصروفات'), 'wallet'], ['br', T('Branches', 'الفروع'), 'branch'], ['users', T('Staff & permissions', 'العاملون والصلاحيات'), 'user'], ['log', T('Activity log', 'سجل النشاط'), 'clock']];
   let body = '';
-  if (S.adminTab === 'exp') body = `
+  if (S.adminTab === 'offers') { const F = v.offerForm, unitWord = F.type === 'pct' ? '%' : T('EGP', 'ج.م');
+    body = `<section class="card stack"><div class="card-h" style="margin:0"><h2>${icon('percent', 18)} ${L('New offer', 'عرض جديد')}</h2><span class="tiny">${L('Only the owner can start or stop offers', 'المالك فقط يبدأ أو يوقف العروض')}</span></div>
+      <div class="field">${L('On', 'على')}<div class="chips"><button class="chip" data-act="ofPid" data-arg="all" aria-pressed="${F.pid === 'all'}">${L('Whole menu', 'القائمة كلها')}</button>${PRODUCTS.map(p => `<button class="chip" data-act="ofPid" data-arg="${p.id}" aria-pressed="${F.pid === p.id}">${esc(pname(p))}</button>`).join('')}</div></div>
+      <div class="row" style="gap:10px;align-items:flex-end">
+        <div class="field">${L('Discount', 'الخصم')}<div class="seg" role="group">${[['pct', T('% off', '% خصم')], ['off', T('EGP off', 'ج.م خصم')], ['price', T('New price', 'سعر جديد')]].map(([k, l]) => `<button data-act="ofType" data-arg="${k}" aria-pressed="${F.type === k}">${esc(l)}</button>`).join('')}</div></div>
+        <label class="field" style="flex:0 1 140px">${L('Value', 'القيمة')} (${esc(unitWord)})<input class="input" type="number" min="0" inputmode="decimal" data-bind="ofVal" value="${esc(S.ofVal)}"></label>
+        <div class="field">${L('For', 'لمدة')}<div class="seg" role="group">${[['today', T('Today', 'اليوم')], ['week', T('7 days', '7 أيام')], ['open', T('Until I stop it', 'حتى أوقفه')]].map(([k, l]) => `<button data-act="ofDays" data-arg="${k}" aria-pressed="${S.ofDays === k}">${esc(l)}</button>`).join('')}</div></div>
+        <div class="field">${L('Hours', 'الساعات')}<div class="seg" role="group">${[['all', T('All day', 'طوال اليوم')], ['morning', '08–11'], ['happy', '15–17']].map(([k, l]) => `<button data-act="ofHours" data-arg="${k}" aria-pressed="${S.ofHours === k}">${esc(l)}</button>`).join('')}</div></div></div>
+      <div class="table-wrap"><table class="t rt"><thead><tr><th>${L('Item', 'الصنف')}</th><th class="num">${L('Price', 'السعر')}</th><th class="num">${L('Offer price', 'سعر العرض')}</th><th class="num">${L('Ingredient cost', 'تكلفة المكونات')}</th><th class="num">${L('Profit per item', 'الربح للقطعة')}</th></tr></thead>
+        <tbody>${F.rows.map(r => `<tr><td class="lead cell-main">${esc(r.name)}</td><td class="num" data-label="${L('Price', 'السعر')}">${esc(r.list)}</td><td class="num" data-label="${L('Offer price', 'سعر العرض')}"><b>${esc(r.now)}</b> <span class="muted">(−${esc(r.pct)})</span></td><td class="num" data-label="${L('Cost', 'التكلفة')}">${esc(r.cost)}</td><td class="num" data-label="${L('Profit', 'الربح')}"><span class="status ${r.loss ? 'out' : 'ok'}">${esc(r.profit)}${r.loss ? ' · ' + L('loss', 'خسارة') : ''}</span></td></tr>`).join('')}</tbody></table></div>
+      ${F.rows.some(r => r.loss) ? `<div class="banner warn">${icon('warn', 18)} <span>${L('At this discount some items sell below their ingredient cost, so every sale loses money. You can still start it (e.g. to clear stock), but it will show as a loss in reports.', 'بهذا الخصم تُباع بعض الأصناف بأقل من تكلفة مكوناتها فيخسر كل بيع. يمكنك البدء (مثلًا لتصريف مخزون) لكنه سيظهر كخسارة في التقارير.')}</span></div>` : ''}
+      <button class="btn btn-primary" data-act="addOffer" ${F.valid ? '' : 'disabled'}>${icon('check', 18, 2.2)} ${L('Start offer', 'بدء العرض')}</button>
+      <p class="tiny" style="margin:0">${L('Menus show the old price crossed out. The ingredients used do not change, so the recipe cost stays the same and only the profit shrinks. Reports show gross sales, then the offer discounts, then net sales.', 'تظهر القوائم السعر القديم مشطوبًا. المكونات لا تتغير، فتبقى تكلفة الوصفة كما هي ويقل الربح فقط. التقارير تعرض إجمالي المبيعات ثم خصومات العروض ثم صافي المبيعات.')}</p></section>
+    <section class="card flush"><div class="card-h"><h2>${L('Offers', 'العروض')}</h2><span class="tiny">${L('Results are for today', 'النتائج لليوم')}</span></div><div class="table-wrap"><table class="t rt"><thead><tr><th>${L('Offer', 'العرض')}</th><th>${L('When', 'متى')}</th><th>${L('Status', 'الحالة')}</th><th class="num">${L('Sold', 'المباع')}</th><th class="num">${L('Discount given', 'الخصم الممنوح')}</th><th class="num">${L('Gross profit', 'إجمالي الربح')}</th><th></th></tr></thead>
+      <tbody>${v.offerList.length ? v.offerList.map(o => `<tr><td class="lead"><span class="cell-main">${esc(o.what)}</span> <span class="offer-tag">${esc(o.tag)}</span><div class="tiny">${esc(o.id)} · ${L('by', 'بواسطة')} ${esc(o.by)}</div></td><td data-label="${L('When', 'متى')}">${esc(o.when)}</td><td data-label="${L('Status', 'الحالة')}"><span class="status ${o.live ? 'ok' : 'muted'}">${esc(o.state)}</span></td><td class="num" data-label="${L('Sold', 'المباع')}">${o.sold}</td><td class="num" data-label="${L('Discount', 'الخصم')}">${esc(o.cut)}</td><td class="num" data-label="${L('Gross profit', 'إجمالي الربح')}">${o.loss ? `<span class="status out">${esc(o.gp)}</span>` : esc(o.gp)}</td><td>${o.live ? `<button class="btn btn-sm btn-outline" data-act="stopOffer" data-arg="${o.id}">${L('Stop', 'إيقاف')}</button>` : ''}</td></tr>`).join('') : `<tr><td colspan="7" class="muted">${L('No offers yet.', 'لا توجد عروض بعد.')}</td></tr>`}</tbody></table></div></section>`; }
+  else if (S.adminTab === 'exp') body = `
     <section class="card flush"><div class="card-h"><h2>${L('Expenses', 'المصروفات')}</h2><span class="tiny">${L('Monthly total', 'الإجمالي الشهري')} <b>${esc(v.opexMonth)}</b> · ${L('today\'s share', 'حصة اليوم')} <b>${esc(v.opexDay)}</b></span></div>
       <div class="table-wrap"><table class="t rt"><thead><tr><th>${L('Expense', 'المصروف')}</th><th>${L('Type', 'النوع')}</th><th class="num">${L('Amount', 'المبلغ')}</th><th class="num">${L('Counted per day', 'المحسوب يوميًا')}</th></tr></thead>
       <tbody>${v.expenses.map(e => `<tr><td class="lead cell-main">${esc(e.name)}</td><td data-label="${L('Type', 'النوع')}">${esc(e.freq)}</td><td class="num" data-label="${L('Amount', 'المبلغ')}">${esc(e.amount)}</td><td class="num" data-label="${L('Per day', 'يوميًا')}">${esc(e.perDay)}</td></tr>`).join('')}</tbody></table></div></section>
@@ -452,7 +468,8 @@ function receiptModal() {
   return `<div class="overlay" data-act="closeReceipt"><div class="modal" role="dialog" aria-label="${L('Receipt', 'الإيصال')}" onclick="event.stopPropagation()">
     <div class="receipt"><div class="c big">BrewLedger</div><div class="c">${L('Downtown branch', 'فرع وسط البلد')}</div><div class="c">${esc(fmtDate(o.ts || Date.now()))} · ${o.time}</div><hr>
       <div class="ln"><b>${L('Order', 'طلب')} ${o.no}</b><span>${esc(srcLabel(o.src))}</span></div><hr>
-      ${o.lines.map(l => `<div class="ln"><span>${esc(itemLabel(l))}</span><span>${esc(money(l.revenue))}</span></div>`).join('')}<hr>
+      ${o.lines.map(l => `<div class="ln"><span>${esc(itemLabel(l))}</span><span>${esc(money(l.discount ? l.list * l.count : l.revenue))}</span></div>${l.discount ? `<div class="ln"><span>&nbsp;&nbsp;${L('Offer', 'عرض')} ${esc(l.offer)}</span><span>−${esc(money(l.discount))}</span></div>` : ''}`).join('')}<hr>
+      ${o.discount ? `<div class="ln"><span>${L('You saved', 'وفّرت')}</span><span>${esc(money(o.discount))}</span></div>` : ''}
       <div class="ln tot"><span>${L('Total', 'الإجمالي')}</span><span>${esc(money(o.revenue))}</span></div>
       <div class="ln"><span>${L('Paid by', 'طريقة الدفع')}</span><span>${esc(T(o.pay, { Cash: 'نقدًا', Card: 'بطاقة', Wallet: 'محفظة' }[o.pay]))}</span></div>
       <div class="ln"><span>${L('Served by', 'الكاشير')}</span><span>${esc(userName(o.user))}</span></div><hr>
@@ -549,7 +566,7 @@ function tourPanel(step) {
 function renderCustomer() {
   const L = (en, ar) => esc(T(en, ar));
   const st = S.myOrder ? qorderStatus(S.d, S.myOrder) : null;
-  const count = S.cart.reduce((a, c) => a + c.count, 0), total = S.cart.reduce((a, c) => a + (prod(c.pid).price + (c.oat ? 10 : 0)) * c.count, 0);
+  const count = S.cart.reduce((a, c) => a + c.count, 0), total = cartTotalOf(S.cart, S.d), pr = (pid, oat) => priceOf(S.d, pid, oat);
   const head = `<div class="cust-h"><div class="brand-mark">${icon('pos', 18, 2)}</div><div class="brand-name">BrewLedger</div><span class="spacer"></span>${livePill()}
     <button class="icon-btn lang-btn" data-act="lang">${theme.lang === 'ar' ? 'EN' : 'ع'}</button><span class="table-chip">${icon('qr', 14)} ${L('Table', 'طاولة')} ${TABLE}</span></div>`;
   let body;
@@ -572,11 +589,12 @@ function renderCustomer() {
       <label class="toggle"><input type="checkbox" data-act="toggleOat" ${S.oat ? 'checked' : ''}><span><b>${L('Oat milk', 'حليب الشوفان')}</b> <span class="muted">+${esc(money(10))}</span></span></label>
       <div class="menu-grid">${PRODUCTS.map(p => { const [bg, ic] = ART[p.id], n = S.cart.filter(c => c.pid === p.id).reduce((a, c) => a + c.count, 0); return `<button class="menu-item" data-act="add" data-arg="${p.id}">
         ${n ? `<span class="in-cart">${n}</span>` : ''}<span class="menu-art" style="--art:${bg}">${icon(ic, 42, 1.6)}</span><span class="name">${esc(nm(p.name))}</span><span class="meta">${esc(nm(SIZES[p.size]))}</span>
-        <span class="foot"><span class="price">${esc(money(p.price + (S.oat && p.id !== 'espresso' ? 10 : 0)))}</span><span class="plus">${icon('plus', 18, 2.4)}</span></span></button>`; }).join('')}</div>
+        ${(() => { const q = pr(p.id, S.oat && p.id !== 'espresso'); return `${q.cut ? `<span class="offer-tag on-art">${esc(offerTag(q.offer))}</span>` : ''}
+        <span class="foot"><span class="price">${q.cut ? `<s class="was">${esc(money(q.list))}</s> ` : ''}${esc(money(q.unit))}</span><span class="plus">${icon('plus', 18, 2.4)}</span></span>`; })()}</button>`; }).join('')}</div>
       <p class="demo-note">${L('Demonstration menu. In the real app this is the cafe\'s own menu with photos.', 'قائمة تجريبية. في التطبيق الحقيقي تكون قائمة الكافيه بالصور.')}</p>
       ${count ? `<div class="cust-bar"><button class="btn btn-primary btn-lg" data-act="custOpen"><span>${L('View order', 'عرض الطلب')} (${count})</span><span>${esc(money(total))}</span></button></div>` : ''}
       ${S.custOpen && count ? `<div class="overlay" data-act="custClose" style="place-items:end center;padding:0"></div><div class="cust-sheet"><div class="card-h" style="margin:0"><h2>${L('Your order', 'طلبك')} · ${L('Table', 'طاولة')} ${TABLE}</h2><button class="icon-btn" data-act="custClose">${icon('close', 16)}</button></div>
-        ${S.cart.map((c, ix) => `<div class="cart-line"><div class="n">${esc(itemLabel(c))}</div><div class="num" style="font-weight:700">${esc(money((prod(c.pid).price + (c.oat ? 10 : 0)) * c.count))}</div><button class="icon-btn" data-act="remove" data-arg="${ix}">${icon('minus', 16)}</button></div>`).join('')}
+        ${S.cart.map((c, ix) => `<div class="cart-line"><div class="n">${esc(itemLabel(c))}</div><div class="num" style="font-weight:700">${esc(money(pr(c.pid, c.oat).unit * c.count))}</div><button class="icon-btn" data-act="remove" data-arg="${ix}">${icon('minus', 16)}</button></div>`).join('')}
         <div class="total"><span>${L('Total', 'الإجمالي')}</span><b>${esc(money(total))}</b></div>
         <button class="btn btn-primary btn-lg btn-block" data-act="custSend">${icon('send', 18, 2.2)} ${L('Send order · pay at the cashier', 'إرسال الطلب · الدفع عند الكاشير')}</button></div>` : ''}`;
   }
@@ -663,6 +681,10 @@ const ACT = {
   exportCsv: () => exportCsv(),
   printReport: () => printAs('p-report'),
   adminTab: k => set({ adminTab: k }),
+  ofPid: k => set({ ofPid: k }), ofType: k => set({ ofType: k, ofVal: k === 'pct' ? '20' : k === 'off' ? '10' : String(k === 'price' && S.ofPid !== 'all' ? Math.round(prod(S.ofPid).price * 0.8) : 30) }),
+  ofDays: k => set({ ofDays: k }), ofHours: k => set({ ofHours: k }),
+  addOffer: () => { if (run('addOffer') == null) { S.toast = T('Enter a discount above zero (at most 100%, and not more than the price).', 'أدخل خصمًا أكبر من صفر (بحد أقصى 100% ولا يتجاوز السعر).'); S.toastTone = 'warn'; } render(); },
+  stopOffer: id => { run('stopOffer', id); render(); },
   eFreq: k => set({ eFreq: k }),
   addExpense: () => { if (run('addExpense') == null) { S.toast = T('Enter a name and an amount above zero.', 'أدخل اسمًا ومبلغًا أكبر من صفر.'); S.toastTone = 'warn'; } else { S.eName = ''; S.eAmt = ''; } render(); },
   tPick: id => set({ tIng: id }),

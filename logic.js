@@ -98,13 +98,28 @@ function latest(s, pid, at) { const t = at == null ? Date.now() : at; const v = 
 function log(s, user, act, p) { s.audit.unshift({ts:Date.now(), time:nowTime().time, user, act, p:p || {}}); if (s.audit.length > 200) s.audit.length = 200; }
 function move(s, m) { s.moves.unshift(m); if (s.moves.length > 300) s.moves.length = 300; }
 
+/* Owner offers: a discount on a menu item (or the whole menu) for a period, optionally only at certain hours.
+   The list price never changes; each sale records the list price, the discount and the price paid. */
+const OFFER_HOURS = {all:null, happy:[15, 17], morning:[8, 11]};
+function activeOffer(s, pid, at) { const t = at == null ? Date.now() : at, h = new Date(t).getHours();
+  return (s.offers || []).filter(o => !o.stopped && o.from <= t && t < o.to && (o.pid === 'all' || o.pid === pid) && (!o.hours || (h >= o.hours[0] && h < o.hours[1]))).pop() || null; }
+function offerCut(o, price) { if (!o) return 0; const c = o.type === 'pct' ? price * o.value / 100 : o.type === 'off' ? o.value : price - o.value;
+  return Math.max(0, Math.min(price, Math.round(c * 100) / 100)); }
+function priceOf(s, pid, oat, at) { const p = prod(pid), o = activeOffer(s, pid, at), cut = offerCut(o, p.price), extra = oat ? OAT_PRICE : 0;
+  return {list:p.price + extra, cut, unit:p.price + extra - cut, offer:o}; }
+function offerTag(o) { return !o ? '' : o.type === 'pct' ? o.value + T('% off', '% خصم') : o.type === 'off' ? money(o.value) + T(' off', ' خصم') : T('Offer', 'عرض'); }
+function recipeCost(s, pid) { return latest(s, pid).lines.reduce((a, [id, q]) => a + q * s.cost[id], 0); }
+
 /* A completed sale: deducts the recipe from stock and freezes each ingredient's cost inside the order. */
 function sell(s, cart, pay, t, user, src) {
   s.seq++; const o = {no:'#' + (1000 + s.seq), time:t.time, hour:t.hour, ts:t.ts, pay, status:'done', src:src || {k:'counter'}, user, lines:[], revenue:0, cogs:0, flags:[]};
   const total = {};
-  cart.forEach(c => { const p = prod(c.pid), v = latest(s, c.pid), unit = p.price + (c.oat ? OAT_PRICE : 0); let cogs = 0; const cons = [];
+  o.discount = 0;
+  cart.forEach(c => { const v = latest(s, c.pid), pr = priceOf(s, c.pid, c.oat, t.ts), unit = pr.unit; let cogs = 0; const cons = [];
     v.lines.forEach(([id, q]) => { const use = (c.oat && id === 'milk') ? 'oat' : id; const qty = q * c.count; const uc = s.cost[use]; cogs += qty * uc; cons.push({id:use, qty, uc}); total[use] = (total[use] || 0) + qty; });
-    o.lines.push({pid:c.pid, oat:!!c.oat, ver:v.v, count:c.count, unit, revenue:unit * c.count, cogs, cons}); o.revenue += unit * c.count; o.cogs += cogs; });
+    const line = {pid:c.pid, oat:!!c.oat, ver:v.v, count:c.count, unit, revenue:unit * c.count, cogs, cons};
+    if (pr.cut) { line.list = pr.list; line.discount = pr.cut * c.count; line.offer = pr.offer.id; o.discount += line.discount; }
+    o.lines.push(line); o.revenue += unit * c.count; o.cogs += cogs; });
   Object.keys(total).forEach(id => { const q = total[id]; s.stock[id] -= q; if (s.stock[id] < 0) { o.flags.push(id); s.negatives[id] = true; }
     move(s, {time:t.time, type:'sale', id, qty:-q, val:-q * s.cost[id], src:{k:'order', ref:o.no, user}}); });
   s.pays[pay] += o.revenue; s.orders.unshift(o);
@@ -144,6 +159,7 @@ function seed() {
   const w = 400; s.stock.milk -= w; s.wasteCost += w * s.cost.milk; s.waste.unshift({time:'09:40', id:'milk', qty:w, val:w * s.cost.milk, reason:'spill'});
   move(s, {time:'09:40', type:'waste', reason:'spill', id:'milk', qty:-w, val:-w * s.cost.milk, src:{k:'waste', user:'Barista'}});
   s.qorders.push({id:'Q-' + (++s.qseq), table:4, cart:[{pid:'caramelM', count:1, oat:false}, {pid:'espresso', count:1, oat:false}], total:105, ts:now - 2 * 6e4, status:'awaiting'});
+  s.offers = [{id:'OF-1', pid:'mochaM', type:'pct', value:20, hours:OFFER_HOURS.happy, from:t0, to:t0 + 7 * DAY, by:'Owner', ts:t0 + 8 * 36e5}];
   s.history = makeHistory(now, opexDay(s));
   [['login', 'Owner', {}, 7.9], ['open', 'Manager', {}, 7.0], ['waste', 'Barista', {id:'milk', q:400, r:'spill'}, 9.67], ['price', 'Owner', {pid:'icedVanL'}, 11.5]]
     .forEach(([act, user, p, hr]) => s.audit.push({ts:t0 + hr * 36e5, time:pad(Math.floor(hr)) + ':' + pad(Math.round(hr % 1 * 60)), user, act, p}));
@@ -160,13 +176,14 @@ function opexMonth(d) { return d.expenses.filter(e => e.freq === 'month').reduce
 function opexDay(d) { const t0 = dayStart(Date.now()); return opexMonth(d) / 31 + d.expenses.filter(e => e.freq === 'once' && e.ts >= t0).reduce((a, e) => a + e.amount, 0); }
 function finance(d) {
   const done = d.orders.filter(o => o.status === 'done');
-  const gross = d.orders.reduce((a, o) => a + o.revenue, 0), net = gross - d.refunds, cogs = done.reduce((a, o) => a + o.cogs, 0);
+  /* Gross sales at list price − offer discounts − refunds = net sales (the same as the money actually charged, less refunds). */
+  const disc = d.orders.reduce((a, o) => a + (o.discount || 0), 0), gross = d.orders.reduce((a, o) => a + o.revenue, 0) + disc, net = gross - disc - d.refunds, cogs = done.reduce((a, o) => a + o.cogs, 0);
   const opex = opexDay(d), gp = net - cogs, countLoss = -d.countDiff, np = gp - d.wasteCost - countLoss - opex;
   const invVal = ING.reduce((a, i) => a + Math.max(0, d.stock[i.id]) * d.cost[i.id], 0);
-  return {done, gross, net, cogs, gp, countLoss, np, invVal, opex};
+  return {done, gross, disc, net, cogs, gp, countLoss, np, invVal, opex};
 }
 const QR_EXPIRE = 15 * 6e4;
-const cartTotalOf = cart => cart.reduce((a, c) => a + (prod(c.pid).price + (c.oat ? OAT_PRICE : 0)) * c.count, 0);
+const cartTotalOf = (cart, d) => cart.reduce((a, c) => a + priceOf(d, c.pid, c.oat).unit * c.count, 0);
 const itemLabel = c => c.count + '× ' + pname(prod(c.pid)) + (c.oat ? T(' · oat milk', ' · حليب شوفان') : '');
 const srcLabel = src => !src ? '' : src.k === 'table' ? T('Table ', 'طاولة ') + src.n : T('Counter', 'الكاشير');
 const REASONS = {spill:{en:'Spilled',ar:'انسكب'}, expired:{en:'Expired',ar:'منتهي الصلاحية'}, damaged:{en:'Damaged',ar:'تالف'}, wrong:{en:'Wrong preparation',ar:'تحضير خاطئ'}};
@@ -186,7 +203,8 @@ const AUDIT = {
   scanRecv:p => T('Received by scan: ', 'استلام بالمسح: ') + qf(p.q, ing(p.id).unit) + ' ' + nm(ing(p.id).name), pay:p => T('Paid invoice ', 'دفع فاتورة ') + p.no,
   refund:p => T('Refunded ', 'استرد ') + p.no + ' · ' + money(p.total), expense:p => T('Added expense: ', 'أضاف مصروفًا: ') + p.name + ' · ' + money(p.amount),
   transfer:p => T('Transferred ', 'حوّل ') + qf(p.q, ing(p.id).unit) + ' ' + nm(ing(p.id).name) + T(' to Maadi', ' إلى فرع المعادي'),
-  bar:p => T('Order ', 'طلب ') + p.no + ' → ' + nm(TICKET[p.st])
+  bar:p => T('Order ', 'طلب ') + p.no + ' → ' + nm(TICKET[p.st]),
+  offerNew:p => T('Started offer ', 'بدأ عرض ') + p.id + ': ' + p.what + ' · ' + p.tag, offerStop:p => T('Stopped offer ', 'أوقف عرض ') + p.id
 };
 const TICKET = {new:{en:'New',ar:'جديد'}, preparing:{en:'Preparing',ar:'قيد التحضير'}, ready:{en:'Ready',ar:'جاهز'}};
 
@@ -202,7 +220,7 @@ function compute(S) {
   const om = opexMonth(d);
 
   const kpis = [
-    {k:'rev', icon:'coin', label:T('Net revenue', 'صافي الإيرادات'), value:money(f.net), how:T('Gross sales ', 'إجمالي المبيعات ') + money(f.gross) + T(' − refunds ', ' − المرتجعات ') + money(d.refunds)},
+    {k:'rev', icon:'coin', label:T('Net revenue', 'صافي الإيرادات'), value:money(f.net), how:T('Gross sales ', 'إجمالي المبيعات ') + money(f.gross) + (f.disc ? T(' − offers ', ' − العروض ') + money(f.disc) : '') + T(' − refunds ', ' − المرتجعات ') + money(d.refunds)},
     {k:'cogs', icon:'inv', label:T('Ingredient cost (COGS)', 'تكلفة المكونات'), value:money(f.cogs), how:T('Frozen recipe cost of ', 'التكلفة المحفوظة لـ ') + f.done.length + T(' completed orders', ' طلبًا مكتملًا')},
     {k:'gp', icon:'trend', tone:'good', label:T('Gross profit', 'إجمالي الربح'), value:money(f.gp), how:T('Net revenue − COGS · ', 'صافي الإيرادات − التكلفة · ') + (f.net ? pct(f.gp / f.net) : '0%')},
     {k:'waste', icon:'flame', tone:'warn', label:T('Waste and stock loss', 'الهالك وفروقات الجرد'), value:money(d.wasteCost + f.countLoss), how:T('Recorded waste + unexplained count differences', 'الهالك المسجّل + فروقات الجرد غير المبررة')},
@@ -226,8 +244,24 @@ function compute(S) {
   const pendingRec = PRODUCTS.filter(p => d.recipes[p.id].some(v => v.status === 'pending'));
   if (owner) pendingRec.forEach(p => alerts.unshift({tone:'info', title:T('Recipe waiting for approval · ', 'وصفة بانتظار الاعتماد · ') + pname(p), text:T('Proposed by the manager. Open Recipes to approve or reject.', 'اقترحها المدير. افتح الوصفات للاعتماد أو الرفض.')}));
 
-  const menu = PRODUCTS.map(p => ({pid:p.id, name:nm(p.name), size:nm(SIZES[p.size]), ver:'v' + latest(d, p.id).v, price:money(p.price + (S.oat && p.id !== 'espresso' ? OAT_PRICE : 0)), base:p.price}));
-  const cartLines = S.cart.map((c, ix) => { const p = prod(c.pid); return {ix, count:c.count, name:pname(p) + (c.oat ? T(' · oat milk', ' · حليب شوفان') : ''), total:money((p.price + (c.oat ? OAT_PRICE : 0)) * c.count)}; });
+  const menu = PRODUCTS.map(p => { const pr = priceOf(d, p.id, S.oat && p.id !== 'espresso');
+    return {pid:p.id, name:nm(p.name), size:nm(SIZES[p.size]), ver:'v' + latest(d, p.id).v, price:money(pr.unit), was:pr.cut ? money(pr.list) : '', tag:offerTag(pr.offer), base:p.price}; });
+  const cartLines = S.cart.map((c, ix) => { const p = prod(c.pid), pr = priceOf(d, c.pid, c.oat);
+    return {ix, count:c.count, name:pname(p) + (c.oat ? T(' · oat milk', ' · حليب شوفان') : ''), total:money(pr.unit * c.count), was:pr.cut ? money(pr.list * c.count) : ''}; });
+
+  /* Offers (owner): the list with today's results, and a live preview of the offer being set up. */
+  const ofNow = Date.now(), soldWith = id => { let n = 0, cut = 0, rev = 0, cg = 0; f.done.forEach(o => o.lines.forEach(l => { if (l.offer === id) { n += l.count; cut += l.discount; rev += l.revenue; cg += l.cogs; } })); return {n, cut, rev, cg}; };
+  const hourNow = new Date(ofNow).getHours();
+  const offerList = (d.offers || []).slice().reverse().map(o => { const r = soldWith(o.id), live = !o.stopped && ofNow < o.to;
+    const state = o.stopped ? T('Stopped', 'متوقف') : ofNow >= o.to ? T('Ended', 'انتهى') : o.from > ofNow ? T('Scheduled', 'مجدول')
+      : !o.hours || (hourNow >= o.hours[0] && hourNow < o.hours[1]) ? T('Running now', 'يعمل الآن') : T('Waiting for its hours', 'بانتظار موعده');
+    return {id:o.id, what:o.pid === 'all' ? T('Whole menu', 'القائمة كلها') : pname(prod(o.pid)), tag:o.type === 'price' ? T('New price ', 'سعر جديد ') + money(o.value) : offerTag(o),
+      when:(o.hours ? pad(o.hours[0]) + ':00–' + pad(o.hours[1]) + ':00 · ' : T('All day · ', 'طوال اليوم · ')) + (o.to - o.from > 300 * DAY ? T('until stopped', 'حتى الإيقاف') : T('until ', 'حتى ') + fmtDate(o.to - 1, {weekday:'short', day:'numeric', month:'short'})),
+      state, live, by:userName(o.by), sold:r.n, cut:money(r.cut), gp:money(r.rev - r.cg), loss:r.rev - r.cg < 0}; });
+  const ofPid = S.ofPid || 'mochaM', ofVal = parseFloat(S.ofVal), ofType = S.ofType || 'pct';
+  const previewOf = pid => { const p = prod(pid), cut = offerCut({type:ofType, value:ofVal || 0}, p.price), rc = recipeCost(d, pid), now2 = p.price - cut;
+    return {name:pname(p), list:money(p.price), now:money(now2), cost:money(rc), profit:money(now2 - rc), loss:now2 < rc, pct:p.price ? pct(cut / p.price) : '0%'}; };
+  const offerForm = {pid:ofPid, type:ofType, rows:(ofPid === 'all' ? PRODUCTS.map(p => p.id) : [ofPid]).map(previewOf), valid:ofVal > 0 && !(ofType === 'pct' && ofVal > 100)};
 
   const q = (S.q || '').trim().toLowerCase();
   const invRows = ING.map(i => { const st = stockStatus(d, i.id), qq = d.stock[i.id], days = qq / i.daily, ro = reorderQty(d, i.id);
@@ -263,22 +297,23 @@ function compute(S) {
   const po = {lines:poLines, total:money(PO.reduce((a, l) => a + l.packs * l.packPrice, 0)), open:!d.poReceived, status:d.poReceived ? T('Received in full', 'تم الاستلام بالكامل') : T('Approved · awaiting delivery', 'معتمد · بانتظار التوريد')};
   const invoices = d.invoices.map((v, ix) => ({ix, no:v.no, supplier:v.supplier, total:money(v.total), paid:v.paid}));
   const suppliers = SUPPLIERS.map(s => ({name:s.name, phone:s.phone, terms:nm(s.terms), items:ING.filter(i => i.sup === s.id).map(i => nm(i.name)).join(T(', ', '، ')),
-    lead:Math.min(...ING.filter(i => i.sup === s.id).map(i => i.lead)) + '–' + Math.max(...ING.filter(i => i.sup === s.id).map(i => i.lead)) + T(' days', ' أيام')}));
+    lead:(() => { const ls = ING.filter(i => i.sup === s.id).map(i => i.lead), a = Math.min(...ls), b = Math.max(...ls); return (a === b ? a : a + '–' + b) + (b === 1 ? T(' day', ' يوم') : T(' days', ' أيام')); })()}));
   const priceRows = ING.map(i => { const h = d.priceHist[i.id]; const first = h[0].price, last = h[h.length - 1].price;
     return {name:nm(i.name), sup:sup(i.sup).name, points:h.map(x => ({date:fmtDate(x.ts, {day:'numeric', month:'short'}), price:unitCostLabel(i.id, x.price)})), change:(last - first) / first}; });
 
   /* Reports for a date range: earlier days come from the stored daily history, today from live records. */
   const range = S.range || 1;
-  const today = {ts:dayStart(Date.now()), orders:f.done.length, gross:f.gross, refunds:d.refunds, cogs:f.cogs, waste:d.wasteCost + f.countLoss, opex:f.opex, live:true};
+  const today = {ts:dayStart(Date.now()), orders:f.done.length, gross:f.gross, disc:f.disc, refunds:d.refunds, cogs:f.cogs, waste:d.wasteCost + f.countLoss, opex:f.opex, live:true};
   const days = d.history.slice(d.history.length - (range - 1)).concat([today]).slice(-range);
-  const sum = k => days.reduce((a, x) => a + x[k], 0);
-  const R = {orders:sum('orders'), gross:sum('gross'), refunds:sum('refunds'), cogs:sum('cogs'), waste:sum('waste'), opex:sum('opex')};
-  R.net = R.gross - R.refunds; R.gp = R.net - R.cogs; R.np = R.gp - R.waste - R.opex;
+  const sum = k => days.reduce((a, x) => a + (x[k] || 0), 0);
+  const R = {orders:sum('orders'), gross:sum('gross'), disc:sum('disc'), refunds:sum('refunds'), cogs:sum('cogs'), waste:sum('waste'), opex:sum('opex')};
+  R.net = R.gross - R.disc - R.refunds; R.gp = R.net - R.cogs; R.np = R.gp - R.waste - R.opex;
   const rangeName = range === 1 ? T('today', 'اليوم') : T('last ' + range + ' days', 'آخر ' + range + ' يومًا');
   const pl = [
     {label:T('Gross sales', 'إجمالي المبيعات'), how:R.orders + T(' orders', ' طلبًا'), value:money(R.gross)},
+    {label:T('− Offer discounts', '− خصومات العروض'), how:T('Owner offers: list price − price charged', 'عروض المالك: السعر الأصلي − السعر المدفوع'), value:money(-R.disc)},
     {label:T('− Refunds', '− المرتجعات'), how:T('Refunded orders', 'طلبات مستردة'), value:money(-R.refunds)},
-    {label:T('Net revenue', 'صافي الإيرادات'), how:T('Gross sales − refunds', 'إجمالي المبيعات − المرتجعات'), value:money(R.net), strong:true},
+    {label:T('Net revenue', 'صافي الإيرادات'), how:T('Gross sales − discounts − refunds', 'إجمالي المبيعات − الخصومات − المرتجعات'), value:money(R.net), strong:true},
     {label:T('− Cost of goods sold', '− تكلفة البضاعة المباعة'), how:T('Ingredient cost frozen on each completed order', 'تكلفة المكونات المحفوظة مع كل طلب'), value:money(-R.cogs)},
     {label:T('Gross profit', 'إجمالي الربح'), how:R.net ? pct(R.gp / R.net) + T(' of net revenue', ' من صافي الإيرادات') : '', value:money(R.gp), strong:true},
     {label:T('− Waste and stock differences', '− الهالك وفروقات الجرد'), how:T('Waste records, refunds of drinks already made, count gaps', 'الهالك والمرتجعات بعد التحضير وفروقات الجرد'), value:money(-R.waste)},
@@ -294,7 +329,7 @@ function compute(S) {
   const ST = {done:T('Completed', 'مكتمل'), ret:T('Refunded · returned to stock', 'مسترد · أُعيد للمخزون'), wasted:T('Refunded · cost to waste', 'مسترد · التكلفة إلى الهالك')};
   const orders = d.orders.slice(0, 25).map(o => ({no:o.no, time:o.time, src:srcLabel(o.src), items:o.lines.map(l => itemLabel(l) + ' · v' + l.ver).join(', '), rev:money(o.revenue), cogs:money(o.cogs), pay:T(o.pay, PAYS[o.pay]),
     status:ST[o.status] + (o.flags.length ? T(' · stock flag', ' · تنبيه مخزون') : ''), tone:o.status === 'done' ? (o.flags.length ? 'warn' : 'good') : 'muted', canRefund:o.status === 'done' && owner}));
-  const daily = days.map(x => ({ts:x.ts, date:fmtDate(x.ts, {day:'numeric', month:'short'}), live:!!x.live, orders:x.orders, net:x.gross - x.refunds, np:x.gross - x.refunds - x.cogs - x.waste - x.opex,
+  const daily = days.map(x => ({ts:x.ts, date:fmtDate(x.ts, {day:'numeric', month:'short'}), live:!!x.live, orders:x.orders, net:x.gross - (x.disc || 0) - x.refunds, np:x.gross - (x.disc || 0) - x.refunds - x.cogs - x.waste - x.opex,
     gross:x.gross, refunds:x.refunds, cogs:x.cogs, waste:x.waste, opex:x.opex}));
 
   /* Live order flow: QR orders waiting for payment, and the barista's tickets. */
@@ -324,7 +359,7 @@ function compute(S) {
 
   return {role, owner, cost, insights, kpis:kpiShown, alerts:alerts.slice(0, 8), alertCount:alerts.length,
     topProducts:prods.map(p => ({name:p.name, qty:p.qty, rev:money(p.rev), cogs:money(p.cogs), gp:money(p.rev - p.cogs), margin:p.rev ? pct((p.rev - p.cogs) / p.rev) : '—', m:p.rev ? (p.rev - p.cogs) / p.rev : 0})),
-    menu, cartLines, cartTotal:money(cartTotalOf(S.cart)), invRows, moves, wUnit:unitLabel(S.wIng), cUnit:unitLabel(S.cIng), cExpected:qf(d.stock[S.cIng], ing(S.cIng).unit),
+    offerList, offerForm, menu, cartLines, cartTotal:money(cartTotalOf(S.cart, d)), invRows, moves, wUnit:unitLabel(S.wIng), cUnit:unitLabel(S.cIng), cExpected:qf(d.stock[S.cIng], ing(S.cIng).unit),
     rec, scan, po, invoices, suppliers, priceRows, pl, cash, orders, daily, rangeName, R, qwait, tickets, expenses, opexMonth:money(om), opexDay:money(f.opex), branches, maadi, audit,
     viz:{net:f.net, cogs:f.cogs, gp:f.gp, np:f.np, waste:d.wasteCost + Math.max(0, f.countLoss), opex:f.opex, invVal:f.invVal,
       orders:f.done.length, avgTicket:f.done.length ? f.net / f.done.length : 0, margin:f.net ? f.gp / f.net : 0,
@@ -350,7 +385,7 @@ const Actions = {
       (o.flags.length ? '\n⚠ ' + T('Not enough stock recorded for: ', 'المخزون المسجّل غير كافٍ لـ: ') + o.flags.map(id => nm(ing(id).name)).join(', ') + T('. The sale went through and was flagged for the owner.', '. تم البيع وتنبيه المالك.') : ''); },
   /* Customer page: a new QR order waiting for payment. */
   qorder(d, S, user, table, cart) { if (!cart.length) return null; const id = 'Q-' + (++d.qseq);
-    d.qorders.push({id, table, cart:clone(cart), total:cartTotalOf(cart), ts:Date.now(), status:'awaiting'}); S.myOrder = id; return id; },
+    d.qorders.push({id, table, cart:clone(cart), total:cartTotalOf(cart, d), ts:Date.now(), status:'awaiting'}); S.myOrder = id; return id; },
   qpay(d, S, user, id, pay) { const o = d.qorders.find(x => x.id === id); if (!o || o.status !== 'awaiting') return null; const t = nowTime();
     const so = sell(d, o.cart, pay, t, user, {k:'table', n:o.table}); o.status = 'paid'; o.no = so.no; S.receipt = so.no;
     log(d, user, 'qpay', {table:o.table, no:so.no, total:so.revenue});
@@ -360,7 +395,7 @@ const Actions = {
     return T('QR order ', 'طلب QR ') + id + T(' cancelled. Nothing was deducted from stock.', ' أُلغي. لم يُخصم شيء من المخزون.'); },
   qsimulate(d, S, user) { const picks = [['latteM', 'mochaM'], ['icedVanL'], ['caramelM', 'latteL', 'espresso'], ['latteM']][d.qseq % 4];
     const cart = picks.map((pid, i) => ({pid, count:1 + (i === 0 && d.qseq % 3 === 0 ? 1 : 0), oat:pid === 'latteL'}));
-    const table = 1 + (d.qseq * 5) % 6; d.qorders.push({id:'Q-' + (++d.qseq), table, cart, total:cartTotalOf(cart), ts:Date.now(), status:'awaiting'});
+    const table = 1 + (d.qseq * 5) % 6; d.qorders.push({id:'Q-' + (++d.qseq), table, cart, total:cartTotalOf(cart, d), ts:Date.now(), status:'awaiting'});
     return T('A customer at table ', 'عميل على طاولة ') + table + T(' sent an order from their phone. It is waiting for payment.', ' أرسل طلبًا من هاتفه. بانتظار الدفع.'); },
   bar(d, S, user, no, st) { const tk = d.tickets.find(x => x.no === no); if (!tk) return null;
     if (st === 'collected') { d.tickets = d.tickets.filter(x => x !== tk); return ''; }
@@ -410,6 +445,19 @@ const Actions = {
     d.stock[i.id] -= q; d.maadi[i.id] += q; move(d, {time:t.time, type:'transfer', id:i.id, qty:-q, val:-v, src:{k:'transfer', ref:'TR-' + (100 + d.transfers.length), user}});
     d.transfers.unshift({time:t.time, id:i.id, q}); log(d, user, 'transfer', {id:i.id, q});
     return qf(q, i.unit) + ' ' + nm(i.name) + T(' transferred to Maadi at its average cost (', ' حُوِّلت إلى المعادي بمتوسط تكلفتها (') + money(v) + T('). Downtown stock went down, Maadi\'s went up; no profit or loss.', '). نقص مخزون وسط البلد وزاد مخزون المعادي دون ربح أو خسارة.'); },
+  /* Owner offers. Stopping keeps the record (sales already made under it still point to it). */
+  addOffer(d, S, user) { if (user !== 'Owner') return null; const type = S.ofType || 'pct', value = parseFloat(S.ofVal), pid = S.ofPid || 'mochaM';
+    if (!(value > 0) || (type === 'pct' && value > 100)) return null; d.offers = d.offers || [];
+    if (type !== 'pct' && (pid === 'all' ? PRODUCTS.some(p => value > p.price) : value > prod(pid).price)) return null;
+    const now = Date.now(), from = now, to = S.ofDays === 'today' ? dayStart(now) + DAY : S.ofDays === 'week' ? dayStart(now) + 7 * DAY : now + 3650 * DAY;
+    const o = {id:'OF-' + (d.offers.length + 1), pid, type, value, hours:OFFER_HOURS[S.ofHours || 'all'] || null, from, to, by:user, ts:now}; d.offers.push(o);
+    const what = pid === 'all' ? T('Whole menu', 'القائمة كلها') : pname(prod(pid)), tag = type === 'price' ? T('New price ', 'سعر جديد ') + money(value) : offerTag(o);
+    log(d, user, 'offerNew', {id:o.id, what, tag});
+    const losers = (pid === 'all' ? PRODUCTS : [prod(pid)]).filter(p => p.price - offerCut(o, p.price) < recipeCost(d, p.id));
+    return T('Offer ', 'العرض ') + o.id + T(' started: ', ' بدأ: ') + what + ' · ' + tag + T('. The menus, the cashier screen and the QR menu show the new price now. Each sale records the full price and the discount separately.', '. القوائم وشاشة الكاشير وقائمة QR تعرض السعر الجديد الآن. كل بيع يسجل السعر الكامل والخصم منفصلين.') +
+      (losers.length ? '\n⚠ ' + T('Sold below its ingredient cost: ', 'يُباع بأقل من تكلفة مكوناته: ') + losers.map(p => pname(p)).join(', ') + T('. Each sale loses money.', '. كل بيع يحقق خسارة.') : ''); },
+  stopOffer(d, S, user, id) { const o = (d.offers || []).find(x => x.id === id); if (!o || o.stopped || user !== 'Owner') return null; o.stopped = Date.now(); o.to = Math.min(o.to, o.stopped); log(d, user, 'offerStop', {id});
+    return T('Offer ', 'العرض ') + id + T(' stopped. Prices are back to normal; sales already made under it keep their discounted price.', ' أُوقف. عادت الأسعار لطبيعتها؛ المبيعات السابقة تحتفظ بسعرها المخفّض.'); },
   login(d, S, user) { log(d, user, 'login', {}); return ''; }
 };
 
